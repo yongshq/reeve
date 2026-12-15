@@ -1,55 +1,54 @@
 #!/usr/bin/env bash
 # A Claude Code UserPromptSubmit hook: when the liege types a bare "resume" in a
-# place a reeve last worked, say so to the session before it picks some generic
-# handoff or resume skill, and name the one command that carries the reeve on.
+# session whose own start offered it a reeve (`<Name> was here, say resume to
+# pick up`), say so to the session before it picks some generic handoff or
+# resume skill, and name the one command that carries the reeve on.
 #
 # Usage, from hooks/hooks.json (the plugin) and .claude/settings.json (a session
 # started inside the clone), never by hand:
 #   bin/reeve-resume-route < <UserPromptSubmit hook input JSON>
 #
-# A reeve was last here when bin/reeve-session-end left a trail for this pane,
-# else this working directory, or, inside herdr or hall, the pane's last reeve
-# has a named record nobody has carried on yet (the trail it never left). Both
-# are bin/reeve-session-start's own tests, so what this points at is exactly
-# what `reeve-session-start --resume` will take.
+# Strict: only the session that came straight after a reeve is ever routed,
+# the one bin/reeve-session-start's SessionStart hook offered it to, which it
+# records in this session's own record (`offer`). Every other session, one
+# that came after a non-reeve session included, is left to its own resume. The
+# decision is `reeve-session-start --check`: the offer's own guards (trail or
+# pane, resume-window, a live rival, seen after it ended, a pane reeve still
+# alive), run again now, so what this points at is exactly what
+# `reeve-session-start --resume` will take.
 #
-# Settled by text before anything else: a prompt that is not "resume" (any
-# case, trailing . or ! allowed), a hand (REEVE_HAND), a home with no state, or
-# a place no reeve left anything exits 0 having printed nothing. No python, no
-# backend call. Prints the routing note on stdout, which Claude Code adds to the
-# turn's context; never blocks the prompt.
+# Cheap for every other prompt: a hand (REEVE_HAND), or a prompt that never
+# says "resume" anywhere in its input, exits before the household library is
+# loaded. Then a prompt that is not exactly "resume" (any case, trailing . or !
+# allowed), or a session with no offer on record, exits having read one file
+# name. No python, no backend call. Prints the routing note on stdout, which
+# Claude Code adds to the turn's context; never blocks the prompt.
 #
 # Exit: always 0.
 
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/reeve-lib.sh"
 BIN=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-
-case ${1:-} in -h|--help) print_help "$0"; exit 0 ;; esac
+case ${1:-} in -h|--help) . "$BIN/reeve-lib.sh"; print_help "$0"; exit 0 ;; esac
 
 [ -z "${REEVE_HAND:-}" ] || exit 0
 input=$(cat) || exit 0
+case $input in *[Rr][Ee][Ss][Uu][Mm][Ee]*) ;; *) exit 0 ;; esac
+
+. "$BIN/reeve-lib.sh"
 p=$(hook_field "$input" prompt | tr '[:upper:]' '[:lower:]' | tr -d '[:space:].!')
 [ "$p" = resume ] || exit 0
 sid=$(hook_session "$input")
 [ -n "$sid" ] || exit 0
-[ -d "$REEVE_HOME_D/state" ] || exit 0
+[ -f "$(session_dir "$sid")/offer" ] || exit 0
 cwd=$(hook_field "$input" cwd); [ -n "$cwd" ] || cwd=$PWD
 
-old='' name='' where=''
-f=$(trail_here "$cwd")
-if [ -n "$f" ]; then
-  old=$(sed -n 's/^session=//p' "$f" 2>/dev/null | head -n 1)
-  name=$(sed -n 's/^name=//p' "$f" 2>/dev/null | head -n 1)
-  where='session to end in this place'
-else
-  pred=$(pane_predecessor "$sid")
-  if [ -n "$pred" ] && [ -z "$(successor_of "${pred%% *}")" ]; then
-    old=${pred%% *} name=${pred#* }
-    where='reeve in this pane, and it left no trail'
-  fi
-fi
-# The session's own trail is a resume of itself: the SessionStart hook did that.
+r=$(REEVE_SESSION=$sid "$BIN/reeve-session-start" --check "$cwd") || exit 0
+old=${r%% *} rest=${r#* }; name=${rest%% *} kind=${rest#* }
 [ -n "$old" ] && [ "$old" != "$sid" ] && valid_reeve_name "$name" || exit 0
+case $kind in
+  trail) where='session to end in this place' ;;
+  pane)  where='reeve in this pane, and it left no trail' ;;
+  *) exit 0 ;;
+esac
 
-printf '%s\n' "Reeve resume: the liege's \"resume\" here means reeve $name (session $old), the last $where. Run $BIN/reeve-session-start --resume $(printf '%q' "$cwd") and follow what it prints: it carries this session on as reeve $name, loading the reeve contract, claiming the name and taking its errands. Do not use a generic handoff or resume skill for this."
+printf '%s\n' "Reeve resume: the liege's \"resume\" here means reeve $name (session $old), the last $where, offered when this session started. Run $BIN/reeve-session-start --resume $(printf '%q' "$cwd") and follow what it prints: it carries this session on as reeve $name, loading the reeve contract, claiming the name and taking its errands. Do not use a generic handoff or resume skill for this."
 exit 0

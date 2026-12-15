@@ -120,7 +120,12 @@ if [ -d "$REEVE_HOME_D/state/sessions" ]; then
   if [ "${retain:-0}" = 0 ]; then
     printf '  records    %s kept, pruning disabled (config/session-retain is 0)\n' "$kept"
   else
-    printf '  records    %s kept, pruned after %s day(s) idle and unowned\n' "$kept" "$(( retain / 86400 ))"
+    # sessions_prune's own reading: a named one never shorter than the rest.
+    named=$(config_get session-retain-named 7776000)
+    case $named in ''|*[!0-9]*) named=7776000 ;; esac
+    case $retain in *[!0-9]*) ;; *) [ "$named" -ge "$retain" ] || named=$retain ;; esac
+    printf '  records    %s kept, pruned after %s day(s) idle and unowned, %s day(s) for a reeve'"'"'s named record\n' \
+      "$kept" "$(( retain / 86400 ))" "$(( named / 86400 ))"
   fi
   [ -n "$others" ] && printf '  alongside %s\n' "$others"
 fi

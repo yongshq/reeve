@@ -12,6 +12,10 @@
 #   4. bin/reeve-resume-route: a bare "resume" points at --resume, anything
 #      else, a hand, a stranger pane, a never-reeve home: nothing, writing nothing
 #   5. its registrations
+#   6. the review's probes: a bare "resume" routes only in the session whose
+#      own start offered a reeve, and never past what --resume would take:
+#      stale trail, live rival, a pane reeve past resume-window, a non-reeve
+#      session in between, a pane reeve still alive; doctor names both windows
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 END="$ROOT/bin/reeve-session-end"
 START="$ROOT/bin/reeve-session-start"
@@ -166,6 +170,9 @@ ck_eq '3 --resume: successor recorded' "$(cat "$REEVE_HOME/state/sessions/gone-r
 OUT=$(REEVE_SESSION=new1 env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
 ck_eq '3 --resume twice: refused' "$RC" 1
 ck_has '3 --resume twice: said' "$OUT" 'nothing to resume'
+# new1 is the pane's reeve now; once it has gone quiet past session-stale, it
+# is the one offered.
+printf '%s\n' $((NOW - 3600)) > "$REEVE_HOME/state/sessions/new1/seen"
 OUT=$(hook SessionStart new2 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
 ck_not '3 once carried on: never offered again' "$(ctx_of "$OUT")" 'gone-reeve'
 ck_has '3 ... the one that carried it on is the pane last reeve now' "$(ctx_of "$OUT")" "Bran's session new1"
@@ -183,6 +190,11 @@ ck_has '3 ... said' "$OUT" 'is live again as session rival'
 echo '--- 4. the resume route ---'
 fresh_home home4
 reeve gone-reeve Bran $((NOW - 3600)) "$P"
+OUT=$(prompt new1 resume | env $H "$ROUTE" 2>&1)
+ck_eq '4 no offer on record for this session: nothing' "$OUT" ''
+OUT=$(hook SessionStart new1 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '4 the start offered it' "$(sys_of "$OUT")" 'Bran was here, say resume to pick up.'
+ck_eq '4 ... and recorded the offer' "$(cat "$REEVE_HOME/state/sessions/new1/offer" 2>/dev/null)" 'gone-reeve offered'
 for p in resume Resume 'resume.' '  RESUME! '; do
   OUT=$(prompt new1 "$p" | env $H "$ROUTE" 2>&1)
   ck_has "4 [$p]: routed" "$OUT" 'reeve Bran (session gone-reeve), the last reeve in this pane'
@@ -196,6 +208,10 @@ for p in 'resume the build' 'resume?' 'please resume' 'hi'; do
 done
 OUT=$(prompt new1 resume | REEVE_HAND=1 env $H "$ROUTE" 2>&1)
 ck_eq '4 a hand: nothing' "$OUT" ''
+OUT=$(REEVE_SESSION=new1 REEVE_HAND=1 env $H "$START" --check "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '4 --check from a hand: nothing, exit 1' "$OUT|$RC" '|1'
+OUT=$(REEVE_SESSION=new1 env $H "$START" --check "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '4 --check: the offered reeve, exit 0' "$OUT|$RC" 'gone-reeve Bran pane|0'
 OUT=$(prompt new1 resume | HERDR_PANE_ID=wT:p9 HERDR_SOCKET_PATH=/sock/herdr.sock "$ROUTE" 2>&1)
 ck_eq '4 a pane no reeve used: nothing' "$OUT" ''
 OUT=$(prompt gone-reeve resume | env $H "$ROUTE" 2>&1)
@@ -204,11 +220,18 @@ printf 'new0\n' > "$REEVE_HOME/state/sessions/gone-reeve/successor"
 OUT=$(prompt new1 resume | env $H "$ROUTE" 2>&1)
 ck_eq '4 already carried on: nothing' "$OUT" ''
 rm -f "$REEVE_HOME/state/sessions/gone-reeve/successor"
+printf 'gone-reeve withheld\n' > "$REEVE_HOME/state/sessions/new1/offer"
+OUT=$(prompt new1 resume | env $H "$ROUTE" 2>&1)
+ck_eq '4 found but withheld at start: nothing' "$OUT" ''
 
 # A trail by directory, outside herdr.
 fresh_home home4b
 reeve cwd-reeve Aldric "$NOW"
 hook SessionEnd cwd-reeve "$SCRATCH/a.jsonl" prompt_input_exit | "$END"
+OUT=$(prompt new1 resume | "$ROUTE" 2>&1)
+ck_eq '4 a trail here, no offer on record: nothing' "$OUT" ''
+OUT=$(hook SessionStart new1 "$SCRATCH/new.jsonl" startup | "$START" 2>&1)
+ck_eq '4 a trail here: offered' "$(sys_of "$OUT")" 'Aldric was here, say resume to pick up.'
 OUT=$(prompt new1 resume | "$ROUTE" 2>&1)
 ck_has '4 a trail in this directory: routed' "$OUT" 'reeve Aldric (session cwd-reeve), the last session to end in this place'
 OUT=$(prompt new1 resume "$SCRATCH" | "$ROUTE" 2>&1)
@@ -245,6 +268,109 @@ for e in h["UserPromptSubmit"]:
 done
 ck_has '5 the plugin runs from the plugin root' "$(cat "$ROOT/hooks/hooks.json")" '${CLAUDE_PLUGIN_ROOT}\"/bin/reeve-resume-route'
 ck_has '5 the clone runs from the project dir' "$(cat "$ROOT/.claude/settings.json")" '${CLAUDE_PROJECT_DIR}\"/bin/reeve-resume-route'
+
+echo '--- 6. the review probes ---'
+# mtime_ago <file> <seconds>
+mtime_ago() { python3 -c 'import os, sys, time; t = time.time() - int(sys.argv[2]); os.utime(sys.argv[1], (t, t))' "$1" "$2"; }
+
+# C. A trail 61 days old in hall pane w1:p1, the most reused pane id: a
+# non-reeve session there typing resume is left to its own resume.
+fresh_home home6c
+HL="HALL_ENV=1 HALL_PANE_ID=w1:p1 HALL_SOCKET_PATH=/sock/hall.sock"
+reeve bran-hall Bran $((NOW - 61 * DAY)) w1:p1@/sock/hall.sock
+hook SessionEnd bran-hall "$SCRATCH/b.jsonl" prompt_input_exit | env $HL "$END"
+for t in "$REEVE_HOME/state/trails/"*; do sed -i.bak "s/^ended=.*/ended=$((NOW - 61 * DAY))/" "$t"; rm -f "$t.bak"; done
+ck_eq '6C the stale trail is there' "$(ls "$REEVE_HOME/state/trails" | wc -l | tr -d ' ')" 1
+OUT=$(hook SessionStart plain "$SCRATCH/new.jsonl" startup | env $HL "$START" 2>&1)
+ck_eq '6C stale trail: nothing offered' "$OUT" ''
+OUT=$(prompt plain resume | env $HL "$ROUTE" 2>&1)
+ck_eq '6C stale trail: resume not routed' "$OUT" ''
+
+# B. The pane's last reeve's name held live by a rival on another pane.
+fresh_home home6b
+reeve gone-reeve Bran $((NOW - 3600)) "$P"
+reeve rival Bran "$NOW" wX:p1
+OUT=$(hook SessionStart new1 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '6B live rival: nothing offered' "$OUT" ''
+OUT=$(prompt new1 resume | env $H "$ROUTE" 2>&1)
+ck_eq '6B live rival: resume not routed' "$OUT" ''
+
+# A. A pane reeve last seen 60 days ago, no trail: no offer, no route, and
+# --resume refuses like a stale trail, claiming and adopting nothing.
+fresh_home home6a
+reeve old-pane Bran $((NOW - 60 * DAY)) "$P"
+printf 'office=scout\nbackend=stub\ndispatched=2026-10-07T10:00:00\nsession=old-pane\nreeve=Bran\n' > "$REEVE_HOME/state/e1.meta"
+mkdir -p "$REEVE_HOME/errands/e1"; printf 'working: started\n' > "$REEVE_HOME/errands/e1/status"
+OUT=$(hook SessionStart new1 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '6A pane reeve past resume-window: nothing offered' "$OUT" ''
+OUT=$(prompt new1 resume | env $H "$ROUTE" 2>&1)
+ck_eq '6A ... resume not routed' "$OUT" ''
+OUT=$(REEVE_SESSION=new1 env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '6A ... --resume refused' "$RC" 1
+ck_has '6A ... said' "$OUT" 'past config/resume-window'
+ck_eq '6A ... no name claimed' "$(cat "$REEVE_HOME/state/sessions/new1/name" 2>/dev/null)" ''
+ck_eq '6A ... nothing adopted' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" old-pane
+ck_eq '6A ... no successor' "$(ls "$REEVE_HOME/state/sessions/old-pane/successor" 2>/dev/null)" ''
+
+# D. Bran crashed in the pane an hour ago, a non-reeve session ran there after
+# it, and the next session types resume meaning its own handoff.
+fresh_home home6d
+reeve gone-reeve Bran $((NOW - 3600)) "$P"
+OUT=$(hook SessionStart between "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '6D the session straight after the reeve: offered' "$(sys_of "$OUT")" 'Bran was here, say resume to pick up.'
+OUT=$(hook SessionStart next "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '6D the session after a non-reeve one: nothing offered' "$OUT" ''
+ck_eq '6D ... found, recorded withheld' "$(cat "$REEVE_HOME/state/sessions/next/offer" 2>/dev/null)" 'gone-reeve withheld'
+OUT=$(prompt next resume | env $H "$ROUTE" 2>&1)
+ck_eq '6D ... resume not routed' "$OUT" ''
+OUT=$(hook SessionStart next2 "$SCRATCH/new.jsonl" clear | env $H "$START" 2>&1)
+ck_eq '6D ... nor after its /clear' "$OUT" ''
+OUT=$(prompt between resume | env $H "$ROUTE" 2>&1)
+ck_has '6D the offered session still routes' "$OUT" 'reeve Bran (session gone-reeve)'
+# A record from before the reeve last ran does not count: Bran came back and
+# crashed again since those sessions started.
+for s2 in between next next2; do mtime_ago "$REEVE_HOME/state/sessions/$s2/offer" 7200; done
+OUT=$(hook SessionStart later "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '6D sessions from before its last run: offered again' "$(sys_of "$OUT")" 'Bran was here, say resume to pick up.'
+
+# E. Bran live in the pane, a nested session started in the same pane: it is
+# offered nothing, claims nothing, and --resume refuses.
+fresh_home home6e
+reeve live-reeve Bran "$NOW" "$P"
+printf 'office=scout\nbackend=stub\ndispatched=2026-10-07T10:00:00\nsession=live-reeve\nreeve=Bran\n' > "$REEVE_HOME/state/e1.meta"
+mkdir -p "$REEVE_HOME/errands/e1"; printf 'working: started\n' > "$REEVE_HOME/errands/e1/status"
+OUT=$(hook SessionStart child "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '6E pane reeve alive: nothing offered' "$OUT" ''
+OUT=$(prompt child resume | env $H "$ROUTE" 2>&1)
+ck_eq '6E ... resume not routed' "$OUT" ''
+OUT=$(REEVE_SESSION=child env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '6E ... --resume refused' "$RC" 1
+ck_has '6E ... said' "$OUT" 'still alive'
+ck_eq '6E ... no name claimed' "$(cat "$REEVE_HOME/state/sessions/child/name" 2>/dev/null)" ''
+ck_eq '6E ... nothing adopted' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" live-reeve
+ck_eq '6E ... no successor' "$(ls "$REEVE_HOME/state/sessions/live-reeve/successor" 2>/dev/null)" ''
+# Crashed: once its heartbeat is past session-stale, it is offered.
+fresh_home home6e2
+reeve crashed Bran $((NOW - 1000)) "$P"
+OUT=$(hook SessionStart new1 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '6E crashed, past session-stale: offered' "$(sys_of "$OUT")" 'Bran was here, say resume to pick up.'
+
+# A pane reeve whose record has no heartbeat: refused, and nothing leaks to
+# stderr from reading the missing one.
+fresh_home home6f
+mkdir -p "$REEVE_HOME/state/sessions/no-seen"
+printf 'Bran\n' > "$REEVE_HOME/state/sessions/no-seen/name"; printf '%s\n' "$P" > "$REEVE_HOME/state/sessions/no-seen/pane"
+REEVE_SESSION=new1 env $H "$START" --resume "$SCRATCH/work" >/dev/null 2>"$SCRATCH/err"; RC=$?
+ck_eq '6 no heartbeat on record: --resume refused' "$RC" 1
+ck_not '6 ... no file error on stderr' "$(cat "$SCRATCH/err")" 'No such file'
+
+# Doctor names the named records' window too, as sessions_prune reads it.
+fresh_home home6g
+OUT=$(REEVE_SESSION=doc "$ROOT/bin/reeve-doctor" 2>&1)
+ck_has '6 doctor: both windows' "$OUT" "pruned after 7 day(s) idle and unowned, 90 day(s) for a reeve's named record"
+printf '%s\n' $((10 * DAY)) > "$REEVE_HOME/config/session-retain-named"
+OUT=$(REEVE_SESSION=doc "$ROOT/bin/reeve-doctor" 2>&1)
+ck_has '6 doctor: the configured named window' "$OUT" '10 day(s) for a reeve'"'"'s named record'
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

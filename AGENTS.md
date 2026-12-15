@@ -490,9 +490,10 @@ claude harness each `/clear` gives it a new name: accepted, and a handoff carrie
 **On the claude harness**, hooks carry the last reeve of this pane (else directory) on. After
 `/clear`, by themselves: name claimed, `reeve-adopt --mine` run, the truth about the watch (one from
 before follows you), the recent conversation. After an exit, only `<Name> was here, say resume to
-pick up`, also for a pane whose last reeve left no trail; on the liege's resume, which a bare
-`resume` is routed to, `reeve-session-start --resume` does the same. Do the steps above they did
-not. A handoff stays for long breaks and other harnesses.
+pick up`, also for a pane whose last reeve left no trail and is no longer alive, and only to the
+session that came straight after it, inside `config/resume-window`; on the liege's resume, which a
+bare `resume` is routed to only in the session that got that offer, `reeve-session-start --resume`
+does the same. Do the steps above they did not. A handoff stays for long breaks and other harnesses.
 
 If a file is absent, that means absent, not empty: `liege.md` absent means you have learned nothing
 about the liege yet, and `manors.md` absent means rebuild it with `bin/reeve-survey`.

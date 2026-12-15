@@ -118,7 +118,7 @@ answering for nothing.
 | a record holding a reeve name waits `session-retain-named`, 90 days by default | a reeve can sit quiet for weeks with its session open, nothing touching its heartbeat. Pruned under it, its name went too, so its end left no trail and the next session in its pane could not resume it |
 
 `$REEVE_HOME/config/session-retain` holds the window in seconds, `session-retain-named` the named
-one (never shorter). Set `session-retain` to `0` to keep every record forever. `bin/reeve-doctor` says how many are kept and what the window is.
+one (never shorter). Set `session-retain` to `0` to keep every record forever. `bin/reeve-doctor` says how many are kept and both windows, the named one as `sessions_prune` reads it.
 
 **An unknown reading is reported as unknown.** A reeve that invented a figure would hand off at the
 wrong moment, or fail to hand off at all.
