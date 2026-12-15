@@ -1,5 +1,5 @@
 {
-  "description": "Send a reeve back when its reply to the liege misses the AGENTS.md section 8 report shape or it ends a turn with errands in flight and no watch, and carry a reeve across /clear, exit and resume",
+  "description": "Send a reeve back when its reply to the liege misses the AGENTS.md section 8 report shape or it ends a turn with errands in flight and no watch, and carry a reeve across /clear, exit and resume, including a bare \"resume\" typed where one last worked",
   "hooks": {
     "Stop": [
       {
@@ -24,6 +24,17 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/reeve-session-end",
             "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/reeve-resume-route",
+            "timeout": 10
           }
         ]
       }

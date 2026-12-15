@@ -115,9 +115,10 @@ answering for nothing.
 | never a session that owns an errand still in flight | `--orphans` finds abandoned work by asking whether its OWNER is gone, and only `dead` counts. Pruned, that answer becomes `unknown`, which `--orphans` excludes: the errand would not be tidied away, it would go invisible while still running |
 | never the current session | it is the one certainly not gone |
 | not until `session-retain` has passed, 7 days by default | stale means "not watching now"; prunable means "long enough ago that nobody will ask". `reeve-adopt` needs the record until then |
+| a record holding a reeve name waits `session-retain-named`, 90 days by default | a reeve can sit quiet for weeks with its session open, nothing touching its heartbeat. Pruned under it, its name went too, so its end left no trail and the next session in its pane could not resume it |
 
-`$REEVE_HOME/config/session-retain` holds the window in seconds. Set it to `0` to keep every record
-forever. `bin/reeve-doctor` says how many are kept and what the window is.
+`$REEVE_HOME/config/session-retain` holds the window in seconds, `session-retain-named` the named
+one (never shorter). Set `session-retain` to `0` to keep every record forever. `bin/reeve-doctor` says how many are kept and what the window is.
 
 **An unknown reading is reported as unknown.** A reeve that invented a figure would hand off at the
 wrong moment, or fail to hand off at all.

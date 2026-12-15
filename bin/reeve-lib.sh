@@ -645,12 +645,23 @@ session_touch() {
 # than the staleness one for that reason: stale means "not watching now", while
 # prunable means "long enough ago that nobody is going to ask".
 #
+# **Keep a reeve's name longer.** A record holding a name is a reeve's, and a
+# reeve may sit quiet for weeks with its session still open: nothing touches the
+# heartbeat while no turn runs. Pruned under it, the name went too, so its
+# SessionEnd found no reeve and left no trail, and the next session in its pane
+# could not resume it. Named records wait config/session-retain-named instead
+# (default 90 days, never shorter than session-retain). There are few of them,
+# one per reeve session, so the longer window costs little.
+#
 # Set session-retain to 0 to keep every record forever.
 sessions_prune() {
-  local retain d sid owners keep now seen pruned=0
+  local retain named d sid owners keep now seen pruned=0
   retain=$(config_get session-retain 604800)
   case $retain in ''|*[!0-9]*) return 0 ;; esac
   [ "$retain" -gt 0 ] || return 0
+  named=$(config_get session-retain-named 7776000)
+  case $named in ''|*[!0-9]*) named=7776000 ;; esac
+  [ "$named" -ge "$retain" ] || named=$retain
   [ -d "$REEVE_HOME_D/state/sessions" ] || return 0
   now=${REEVE_NOW:-$(date +%s)}
 
@@ -674,6 +685,7 @@ sessions_prune() {
     [ -f "$d/seen" ] && seen=$(tr -dc '0-9' < "$d/seen" 2>/dev/null)
     [ -n "$seen" ] || seen=$(file_mtime "$d" || echo "$now")
     [ $(( now - seen )) -gt "$retain" ] || continue
+    [ -n "$(session_name "$sid")" ] && [ $(( now - seen )) -le "$named" ] && continue
     rm -rf "$d" 2>/dev/null && pruned=$((pruned + 1))
   done
   printf '%s\n' "$pruned"
@@ -902,6 +914,36 @@ trail_file() { # trail_file <key>   the file that key's trail lives in
   printf '%s/state/trails/%s\n' "$REEVE_HOME_D" "$(printf '%s' "$1" | cksum | tr ' ' '-')"
 }
 
+# trail_here <cwd>   this pane's trail, else this directory's, or nothing. Found
+# by file name and its key line alone.
+trail_here() {
+  local key k
+  for key in "$(trail_key "$1")" "cwd $1"; do
+    k=$(trail_file "$key")
+    [ -f "$k" ] && [ "$(sed -n 's/^key=//p' "$k" 2>/dev/null | head -n 1)" = "$key" ] \
+      && { printf '%s\n' "$k"; return 0; }
+  done
+  return 0
+}
+
+# pane_predecessor [<except sid>]   "<sid> <name>" of the last reeve in this
+# pane: the most recently seen named record on it, other than <except sid>, or
+# nothing. Nothing outside herdr or hall, where there is no pane to key on. Read
+# by text, a grep over the pane records first, so a session on a pane no reeve
+# ever used pays for one grep.
+pane_predecessor() {
+  local pane d k n f
+  pane=$(reeve_pane); [ -n "$pane" ] || return 0
+  [ -d "$REEVE_HOME_D/state/sessions" ] || return 0
+  grep -lF -- "${pane%%@*}" "$REEVE_HOME_D"/state/sessions/*/pane 2>/dev/null | while IFS= read -r f; do
+    d=$(dirname "$f"); k=$(basename "$d")
+    [ "$k" = "${1:-}" ] && continue
+    pane_eq "$(head -n 1 "$f" 2>/dev/null | tr -d '[:space:]')" "$pane" || continue
+    n=$(session_name "$k"); [ -n "$n" ] || continue
+    printf '%s %s %s\n' "$(tr -dc '0-9' 2>/dev/null < "$d/seen")" "$k" "$n"
+  done | sort -n | tail -n 1 | sed 's/^[0-9]* *//'
+}
+
 # hook_log <hook> <sid> <note>   one line in state/session-hooks.log. A session
 # hook says nothing to the liege, so this is where its failures go. Kept to its
 # last 200 lines once past 64k, so it never grows without bound.
@@ -1068,13 +1110,7 @@ reeve_name() {
   holders=$(name_holders "$s")
   if [ -z "$n" ] && [ -n "$pane" ]; then
     # The most recently seen record on this pane, which is the one /clear replaced.
-    n=$(for d in "$REEVE_HOME_D"/state/sessions/*; do
-          [ -d "$d" ] || continue
-          k=$(basename "$d"); [ "$k" = "$s" ] && continue
-          pane_eq "$(session_pane "$k" | tr -d '[:space:]')" "$pane" || continue
-          cand=$(session_name "$k"); [ -n "$cand" ] || continue
-          printf '%s %s\n' "$(tr -dc '0-9' 2>/dev/null < "$d/seen")" "$cand"
-        done | sort -n | tail -n 1 | sed 's/^[0-9]* *//')
+    n=$(pane_predecessor "$s" | cut -d' ' -f2)
     # Never inherit a name a live reeve on another pane has since claimed.
     [ -n "$n" ] && name_live_elsewhere "$n" "$pane" "$s" >/dev/null && n=''
   fi

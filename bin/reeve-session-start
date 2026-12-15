@@ -13,6 +13,11 @@
 #
 # Acts only where bin/reeve-session-end left a trail: this pane inside herdr,
 # else this working directory (<dir> for --resume, default the current one).
+# Or, inside herdr or hall with no trail, where the pane's last reeve left none
+# (killed, crashed): its named record on this pane, not yet carried on by a
+# successor (pane_predecessor in reeve-lib.sh). Never taken by the hook, only
+# offered, and --resume takes it without config/resume-window, since the liege
+# asked for it; no digest, there being no transcript on record.
 # Found by file name before any python runs, so a hand (REEVE_HAND) or any
 # session with no trail here exits having paid for nothing.
 #
@@ -268,13 +273,14 @@ log() { hook_log session-start "${sid:--}" "$1"; }
 # quit <why>   nothing to take: silent as a hook, said by --resume
 quit() { [ "$mode" = resume ] && die "$1"; exit 0; }
 
-# trail_here <cwd>   this pane's trail, else this directory's, or nothing
-trail_here() {
-  local key k
-  for key in "$(trail_key "$1")" "cwd $1"; do
-    k=$(trail_file "$key")
-    [ -f "$k" ] && [ "$(tget key "$k")" = "$key" ] && { printf '%s\n' "$k"; return 0; }
-  done
+# pred_here [<sid>]   the pane's last reeve, "<sid> <name>", when it is one to
+# offer: not <sid>, and nobody carried it on yet (no successor record). What
+# stands in for a trail its SessionEnd never left: killed, crashed, or a record
+# gone before it ended.
+pred_here() {
+  local p
+  p=$(pane_predecessor "${1:-}")
+  [ -n "$p" ] && [ -z "$(successor_of "${p%% *}")" ] && printf '%s\n' "$p"
   return 0
 }
 
@@ -289,13 +295,15 @@ if [ "$mode" = hook ]; then
   # anything reads one.
   [ "$source" = resume ] && [ -n "$(session_name "$sid")" ] && REEVE_SESSION=$sid session_touch
   # The cheap exit every other session on the machine takes: no trail here,
-  # none naming it, found by name and text alone.
-  [ -d "$TRAILS" ] || exit 0
+  # none naming it, no reeve last in this pane, found by name and text alone.
   cwd=$(hook_field "$input" cwd); [ -n "$cwd" ] || cwd=$PWD
-  f=$(trail_here "$cwd")
-  away=''
-  [ "$source" = resume ] && away=$(grep -lxF -- "session=$sid" "$TRAILS"/* 2>/dev/null | grep -v '/[^/]*\.[^/]*$')
-  [ -n "$f$away" ] || exit 0
+  f='' away='' pred=''
+  if [ -d "$TRAILS" ]; then
+    f=$(trail_here "$cwd")
+    [ "$source" = resume ] && away=$(grep -lxF -- "session=$sid" "$TRAILS"/* 2>/dev/null | grep -v '/[^/]*\.[^/]*$')
+  fi
+  [ -z "$f" ] && [ "$source" != resume ] && pred=$(pred_here "$sid")
+  [ -n "$f$away$pred" ] || exit 0
   command -v python3 >/dev/null 2>&1 || { log 'python3 not on PATH'; exit 0; }
 
   out=$(printf '%s' "$input" | python3 -c '
@@ -320,17 +328,25 @@ print("\n".join(vals))
     [ -n "$x" ] && [ "$x" != "$f" ] || continue
     rm -f "$x" && log "a trail of $sid elsewhere removed: it resumed here"
   done
-  [ -n "$f" ] || exit 0
+  [ -n "$f$pred" ] || exit 0
 else
   sid=$(reeve_session)
   [ -n "$sid" ] || die 'this session has no id, so there is nothing to carry the reeve on as. set REEVE_SESSION from a harness that exports none'
   source=--resume cwd=$rdir
-  f=$(trail_here "$cwd")
-  [ -n "$f" ] || die "no reeve's trail here (this pane, else $cwd), so nothing to resume. it may have been taken, or removed when its session came back"
+  f=$(trail_here "$cwd") pred=''
+  [ -n "$f" ] || pred=$(pred_here "$sid")
+  [ -n "$f$pred" ] || die "no reeve's trail here (this pane, else $cwd), and no reeve last in this pane to carry on, so nothing to resume. it may have been taken, or removed when its session came back"
 fi
 
-old=$(tget session "$f"); name=$(tget name "$f"); reason=$(tget reason "$f")
-ended=$(num "$(tget ended "$f")" 0)
+if [ -n "$f" ]; then
+  old=$(tget session "$f"); name=$(tget name "$f"); reason=$(tget reason "$f")
+  ended=$(num "$(tget ended "$f")" 0)
+else
+  # No trail: the pane's last reeve, from its own record. It ended when it was
+  # last seen, as near as anything says; no transcripts, so no digest.
+  old=${pred%% *} name=${pred#* } reason=no-trail
+  ended=$(num "$(tr -dc '0-9' < "$(session_dir "$old")/seen" 2>/dev/null)" 0)
+fi
 valid_reeve_name "$name" && [ -n "$(REEVE_SESSION=$old reeve_session)" ] || quit "the trail here is unreadable: $f"
 same=no
 [ "$old" = "$sid" ] && same=yes
@@ -340,10 +356,11 @@ same=no
 
 now=$(date +%s); age=$((now - ended))
 when=$(date -u -r "$ended" +%H:%MZ 2>/dev/null || date -u -d "@$ended" +%H:%MZ 2>/dev/null || printf '%s' "$ended")
+[ "$ended" -gt 0 ] || when='at an unknown time'
 if [ "$same" = no ]; then
   oseen=$(tr -dc '0-9' < "$(session_dir "$old")/seen" 2>/dev/null)
   if [ -n "$oseen" ] && [ "$oseen" -gt $((ended + $(num "$(config_get resume-slack 60)" 60))) ]; then
-    rm -f "$f"; log "the trail of $old removed: seen after it ended"
+    [ -n "$f" ] && rm -f "$f"; log "the trail of $old removed: seen after it ended"
     quit "reeve $name's session $old was seen after it ended here, so it came back and is not to be taken over. trail removed"
   fi
 fi
@@ -355,30 +372,45 @@ fi
 # step then answers "already this session's".
 if [ "$same" = no ] && [ "$(session_name "$sid")" != "$name" ] && rival=$(REEVE_SESSION=$old name_live_elsewhere "$name" "$(reeve_pane)" "$old"); then
   rival_where=elsewhere; [ -n "$(reeve_pane)" ] && rival_where='on another pane'
-  if [ "$mode" = hook ]; then
+  if [ "$mode" = hook ] && [ -n "$f" ]; then
     rm -f "$f"; log "the trail of $old removed: $name is live again as $rival"
   fi
   quit "reeve $name is live again as session $rival ${rival_where}, so there is nothing to resume here"
 fi
-[ "$age" -le "$(num "$(config_get resume-window 259200)" 259200)" ] \
-  || quit "reeve $name's trail here is ${age}s old, past config/resume-window"
+# The window bounds an offer, and a trail. A liege who says resume to a pane's
+# last reeve with no trail is asking for that reeve, however long ago.
+if [ -n "$f" ] || [ "$mode" = hook ]; then
+  [ "$age" -le "$(num "$(config_get resume-window 259200)" 259200)" ] \
+    || quit "reeve $name's trail here is ${age}s old, past config/resume-window"
+fi
 
 # After anything but /clear, the next session here may be anybody's: offer.
-if [ "$mode" = hook ] && [ "$same" = no ] && ! { [ "$reason" = clear ] && [ "$source" = clear ] \
-    && [ "$age" -le "$(num "$(config_get resume-clear-window 600)" 600)" ]; }; then
+# Without a trail, only ever an offer: nothing says how it ended.
+if [ "$mode" = hook ] && [ "$same" = no ] && { [ -z "$f" ] || ! { [ "$reason" = clear ] && [ "$source" = clear ] \
+    && [ "$age" -le "$(num "$(config_get resume-clear-window 600)" 600)" ]; }; }; then
   line="$name was here, say resume to pick up."
-  ctx="Reeve offer: reeve $name's session $old ended in this place ($reason, $when). Nothing was taken, and this session is not the reeve. Only if the liege says resume, run $BIN/reeve-session-start --resume $(printf '%q' "$cwd") and follow what it prints. Otherwise leave it alone."
+  if [ -n "$f" ]; then
+    ctx="Reeve offer: reeve $name's session $old ended in this place ($reason, $when)."
+  else
+    ctx="Reeve offer: reeve $name's session $old was the last reeve in this pane, last seen $when, and left no trail when it ended."
+  fi
+  ctx="$ctx Nothing was taken, and this session is not the reeve. Only if the liege says resume, run $BIN/reeve-session-start --resume $(printf '%q' "$cwd") and follow what it prints, not any other handoff or resume skill. Otherwise leave it alone."
   python3 -c 'import json, sys; print(json.dumps({"systemMessage": sys.argv[1], "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": sys.argv[2]}}))' "$line" "$ctx" \
     || log 'could not write the offer'
   log "offered $name's trail ($reason, $source)"
   exit 0
 fi
 
-# Take the trail. Exactly one copy of this hook wins the rename.
-taken="$f.taken.$$"
-mv "$f" "$taken" 2>/dev/null || quit 'the trail here was taken a moment ago'
-trap 'rm -f "$taken"' EXIT
-transcripts=$(sed -n 's/^transcript=//p' "$taken")
+# Take the trail. Exactly one copy of this hook wins the rename. Only --resume
+# reaches here without one, and the successor record below is what marks the
+# pane's last reeve taken.
+transcripts=''
+if [ -n "$f" ]; then
+  taken="$f.taken.$$"
+  mv "$f" "$taken" 2>/dev/null || quit 'the trail here was taken a moment ago'
+  trap 'rm -f "$taken"' EXIT
+  transcripts=$(sed -n 's/^transcript=//p' "$taken")
+fi
 
 export REEVE_SESSION=$sid
 d=$(session_dir "$sid")
@@ -442,6 +474,8 @@ TRANSCRIPTS_EOF
 fi
 handoff_line=''
 since=$(num "$since" "$ended")
+# No trail, no digest: the handoff is all there is, whenever it was written.
+[ -n "$f" ] || since=0
 # This reeve's newest handoff, not another manor's: by the name in its header.
 h=$(ls -t "$REEVE_HOME_D"/handoffs/*.md 2>/dev/null | while IFS= read -r x; do
       grep -qxF -- "- **Reeve:** $name" "$x" 2>/dev/null && { printf '%s\n' "$x"; break; }
@@ -453,8 +487,10 @@ fi
 if [ "$mode" = resume ]; then by='reeve-session-start --resume'; else by='The SessionStart hook'; fi
 if [ "$same" = yes ]; then
   head_line="Reeve resume: this is reeve $name's session $sid, resumed after it ended ($reason, $when)."
-else
+elif [ -n "$f" ]; then
   head_line="Reeve resume: this session carries on reeve $name's session $old, which ended in this same place ($reason, $when). $by already did session start's name step and reeve-adopt --mine: do not repeat them."
+else
+  head_line="Reeve resume: this session carries on reeve $name's session $old, the last reeve in this pane, last seen $when. It left no trail, so there is no conversation digest: read its handoff if one is named below, else bin/reeve-handoff newest. $by already did session start's name step and reeve-adopt --mine: do not repeat them."
 fi
 
 ctx=$(
