@@ -15,7 +15,11 @@
 #   6. the review's probes: a bare "resume" routes only in the session whose
 #      own start offered a reeve, and never past what --resume would take:
 #      stale trail, live rival, a pane reeve past resume-window, a non-reeve
-#      session in between, a pane reeve still alive; doctor names both windows
+#      session in between, a pane reeve still alive (offered, never taken);
+#      doctor names both windows
+#   7. the second review's probes: a crashed reeve's pane reopened at once is
+#      offered and routed, taken once its heartbeat is stale, and never leaves
+#      a record that withholds a later session (F, E2); F2 the control
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 END="$ROOT/bin/reeve-session-end"
 START="$ROOT/bin/reeve-session-start"
@@ -333,16 +337,18 @@ for s2 in between next next2; do mtime_ago "$REEVE_HOME/state/sessions/$s2/offer
 OUT=$(hook SessionStart later "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
 ck_eq '6D sessions from before its last run: offered again' "$(sys_of "$OUT")" 'Bran was here, say resume to pick up.'
 
-# E. Bran live in the pane, a nested session started in the same pane: it is
-# offered nothing, claims nothing, and --resume refuses.
+# E. Bran live in the pane, a nested session started in the same pane. It
+# cannot be told from Bran's restart after a crash, and the crash restart is
+# favoured (D3): offered and routed, both saying it goes through only once the
+# old session is gone. It claims nothing, and --resume refuses.
 fresh_home home6e
 reeve live-reeve Bran "$NOW" "$P"
 printf 'office=scout\nbackend=stub\ndispatched=2026-10-07T10:00:00\nsession=live-reeve\nreeve=Bran\n' > "$REEVE_HOME/state/e1.meta"
 mkdir -p "$REEVE_HOME/errands/e1"; printf 'working: started\n' > "$REEVE_HOME/errands/e1/status"
 OUT=$(hook SessionStart child "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
-ck_eq '6E pane reeve alive: nothing offered' "$OUT" ''
+ck_eq '6E pane reeve alive: offered, promising nothing' "$(sys_of "$OUT")" 'Bran was here, say resume to pick up once its old session is gone (it still reads alive).'
 OUT=$(prompt child resume | env $H "$ROUTE" 2>&1)
-ck_eq '6E ... resume not routed' "$OUT" ''
+ck_has '6E ... resume routed, saying it is still alive' "$OUT" 'Its old session still reads alive'
 OUT=$(REEVE_SESSION=child env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
 ck_eq '6E ... --resume refused' "$RC" 1
 ck_has '6E ... said' "$OUT" 'still alive'
@@ -371,6 +377,80 @@ ck_has '6 doctor: both windows' "$OUT" "pruned after 7 day(s) idle and unowned, 
 printf '%s\n' $((10 * DAY)) > "$REEVE_HOME/config/session-retain-named"
 OUT=$(REEVE_SESSION=doc "$ROOT/bin/reeve-doctor" 2>&1)
 ck_has '6 doctor: the configured named window' "$OUT" '10 day(s) for a reeve'"'"'s named record'
+
+echo '--- 7. a crash, and the pane reopened at once ---'
+ALIVE_LINE='Bran was here, say resume to pick up once its old session is gone (it still reads alive).'
+# F. Bran (no trail) last seen 60s ago: its claude crashed and the liege runs
+# claude again in the same pane. s1 is offered and routed now; --resume refuses
+# while the heartbeat is fresh and takes it once past session-stale.
+fresh_home home7f
+reeve crashed Bran $((NOW - 60)) "$P"
+printf 'office=scout\nbackend=stub\ndispatched=2026-10-07T10:00:00\nsession=crashed\nreeve=Bran\n' > "$REEVE_HOME/state/e1.meta"
+mkdir -p "$REEVE_HOME/errands/e1"; printf 'working: started\n' > "$REEVE_HOME/errands/e1/status"
+OUT=$(hook SessionStart s1 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '7F reopened at 60s: offered' "$(sys_of "$OUT")" "$ALIVE_LINE"
+ck_has '7F ... the context says --resume waits' "$(ctx_of "$OUT")" '--resume refuses until it is gone'
+ck_eq '7F ... recorded alive' "$(cat "$REEVE_HOME/state/sessions/s1/offer" 2>/dev/null)" 'crashed alive'
+OUT=$(prompt s1 resume | env $H "$ROUTE" 2>&1)
+ck_has '7F ... bare resume routed' "$OUT" 'reeve Bran (session crashed), the last reeve in this pane'
+ck_has '7F ... promising nothing' "$OUT" 'Its old session still reads alive'
+OUT=$(REEVE_SESSION=s1 env $H "$START" --check "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '7F ... --check: routable, still alive' "$OUT|$RC" 'crashed Bran pane-alive|0'
+OUT=$(REEVE_SESSION=s1 env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '7F ... --resume while the heartbeat is fresh: refused' "$RC" 1
+ck_has '7F ... said, with when' "$OUT" 'resume goes through once it is gone, in about'
+ck_eq '7F ... no name claimed' "$(cat "$REEVE_HOME/state/sessions/s1/name" 2>/dev/null)" ''
+ck_eq '7F ... nothing adopted' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" crashed
+ck_eq '7F ... no successor' "$(ls "$REEVE_HOME/state/sessions/crashed/successor" 2>/dev/null)" ''
+# 20 minutes on: the heartbeat is past session-stale.
+printf '%s\n' $((NOW - 1260)) > "$REEVE_HOME/state/sessions/crashed/seen"
+OUT=$(prompt s1 resume | env $H "$ROUTE" 2>&1)
+ck_has '7F 20 minutes on: still routed' "$OUT" 'reeve Bran (session crashed)'
+ck_not '7F ... with no caveat now' "$OUT" 'still reads alive'
+OUT=$(REEVE_SESSION=s1 env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '7F ... --resume: taken' "$RC" 0
+ck_has '7F ... as Bran' "$OUT" 'Name: Bran, claimed'
+ck_eq '7F ... its errand adopted' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" s1
+
+# F, s1 quit unused: its `alive` record is not a session in between, since it
+# may have been Bran's own restart, so s2 later is offered.
+fresh_home home7f2
+reeve crashed Bran $((NOW - 60)) "$P"
+OUT=$(hook SessionStart s1 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '7F s1: offered' "$(sys_of "$OUT")" "$ALIVE_LINE"
+printf '%s\n' $((NOW - 1260)) > "$REEVE_HOME/state/sessions/crashed/seen"
+OUT=$(hook SessionStart s2 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '7F s1 quit unused, s2 later: offered' "$(sys_of "$OUT")" 'Bran was here, say resume to pick up.'
+ck_eq '7F ... recorded offered' "$(cat "$REEVE_HOME/state/sessions/s2/offer" 2>/dev/null)" 'crashed offered'
+OUT=$(prompt s2 resume | env $H "$ROUTE" 2>&1)
+ck_has '7F ... s2 bare resume routed' "$OUT" 'reeve Bran (session crashed)'
+
+# F2, the control: reopened after 16 minutes, past session-stale. s1 is
+# offered plainly; quit unused, it is the session in between (the existing
+# rule for an offered session), so s2 is not.
+fresh_home home7f3
+reeve crashed Bran $((NOW - 960)) "$P"
+OUT=$(hook SessionStart s1 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '7F2 reopened at 16 minutes: offered' "$(sys_of "$OUT")" 'Bran was here, say resume to pick up.'
+ck_eq '7F2 ... recorded offered' "$(cat "$REEVE_HOME/state/sessions/s1/offer" 2>/dev/null)" 'crashed offered'
+OUT=$(prompt s1 resume | env $H "$ROUTE" 2>&1)
+ck_has '7F2 ... routed' "$OUT" 'reeve Bran (session crashed)'
+OUT=$(hook SessionStart s2 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '7F2 s1 quit unused, s2 later: nothing offered' "$OUT" ''
+
+# E2. A claude nested in Bran's pane after its last heartbeat, then Bran
+# crashes with no heartbeat since: later sessions are not withheld for ever.
+fresh_home home7e2
+reeve nester Bran $((NOW - 30)) "$P"
+OUT=$(hook SessionStart child "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '7E2 nested after the last heartbeat: recorded alive' "$(cat "$REEVE_HOME/state/sessions/child/offer" 2>/dev/null)" 'nester alive'
+printf '%s\n' $((NOW - 1000)) > "$REEVE_HOME/state/sessions/nester/seen"
+OUT=$(hook SessionStart later "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '7E2 Bran crashed, the next session: offered' "$(sys_of "$OUT")" 'Bran was here, say resume to pick up.'
+OUT=$(prompt later resume | env $H "$ROUTE" 2>&1)
+ck_has '7E2 ... routed' "$OUT" 'reeve Bran (session nester)'
+OUT=$(REEVE_SESSION=later env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '7E2 ... --resume: taken' "$RC" 0
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

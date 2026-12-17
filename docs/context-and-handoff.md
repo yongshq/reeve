@@ -147,6 +147,17 @@ bin/reeve-handoff list [manor]
 Handoffs live in `$REEVE_HOME/handoffs/`, deliberately separate from `~/.claude/handoffs/` so
 reeve's household records do not mix with the liege's own.
 
+On the claude harness a handoff is not needed to come back in the same pane. The session that comes
+straight after a reeve there is offered it (`<Name> was here, say resume to pick up`), and a bare
+`resume` in that session is routed to `reeve-session-start --resume`. A reeve killed or crashed
+leaves no trail, so its pane's record stands in for one. Inside `config/session-stale` of its last
+heartbeat, a session reopened in that pane cannot tell the reeve's crash restart from a claude
+nested inside the live reeve. The crash restart is favoured: it is offered and routed, the offer
+saying it goes through only once the old session is gone, and `--resume`, with the name claim,
+refuses until the heartbeat is stale. Such an offer never withholds a later session in the pane,
+since it may have been the reeve's own restart; any other session that found the reeve and did not
+resume it does.
+
 ## The habit this is really enforcing
 
 Never hold something only in conversation that belongs in a file. If a decision matters past this

@@ -13,16 +13,20 @@
 # records in this session's own record (`offer`). Every other session, one
 # that came after a non-reeve session included, is left to its own resume. The
 # decision is `reeve-session-start --check`: the offer's own guards (trail or
-# pane, resume-window, a live rival, seen after it ended, a pane reeve still
-# alive), run again now, so what this points at is exactly what
-# `reeve-session-start --resume` will take.
+# pane, resume-window, a live rival, seen after it ended), run again now, so
+# what this points at is what `reeve-session-start --resume` will take. A pane
+# reeve that still reads alive is routed too: --resume itself refuses it until
+# its old session is gone, and says so.
 #
 # Cheap for every other prompt: a hand (REEVE_HAND), or a prompt that never
 # says "resume" anywhere in its input, exits before the household library is
 # loaded. Then a prompt that is not exactly "resume" (any case, trailing . or !
 # allowed), or a session with no offer on record, exits having read one file
-# name. No python, no backend call. Prints the routing note on stdout, which
-# Claude Code adds to the turn's context; never blocks the prompt.
+# name. No python. Only a session with an offer on record that types a bare
+# "resume" runs --check, which may ask the backend once (pane_vacant, through
+# name_live_elsewhere) when the reeve's name is held on another pane. Prints
+# the routing note on stdout, which Claude Code adds to the turn's context;
+# never blocks the prompt.
 #
 # Exit: always 0.
 
@@ -44,11 +48,15 @@ cwd=$(hook_field "$input" cwd); [ -n "$cwd" ] || cwd=$PWD
 r=$(REEVE_SESSION=$sid "$BIN/reeve-session-start" --check "$cwd") || exit 0
 old=${r%% *} rest=${r#* }; name=${rest%% *} kind=${rest#* }
 [ -n "$old" ] && [ "$old" != "$sid" ] && valid_reeve_name "$name" || exit 0
+caveat=''
 case $kind in
   trail) where='session to end in this place' ;;
   pane)  where='reeve in this pane, and it left no trail' ;;
+  pane-alive)
+    where='reeve in this pane, and it left no trail'
+    caveat=" Its old session still reads alive: --resume refuses until it is gone, and if it does, tell the liege the resume goes through only once that session is gone." ;;
   *) exit 0 ;;
 esac
 
-printf '%s\n' "Reeve resume: the liege's \"resume\" here means reeve $name (session $old), the last $where, offered when this session started. Run $BIN/reeve-session-start --resume $(printf '%q' "$cwd") and follow what it prints: it carries this session on as reeve $name, loading the reeve contract, claiming the name and taking its errands. Do not use a generic handoff or resume skill for this."
+printf '%s\n' "Reeve resume: the liege's \"resume\" here means reeve $name (session $old), the last $where, offered when this session started. Run $BIN/reeve-session-start --resume $(printf '%q' "$cwd") and follow what it prints: it carries this session on as reeve $name, loading the reeve contract, claiming the name and taking its errands. Do not use a generic handoff or resume skill for this.$caveat"
 exit 0
