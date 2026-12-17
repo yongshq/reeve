@@ -28,6 +28,21 @@ if [ -d "$REEVE_HOME_D/.git" ]; then
 else
   printf '  home git    no. Your learned memory has no history and no backup.\n'; WARN=$((WARN+1))
 fi
+# Every claude hand is given its errand directory, inside the home, and claude
+# asks about an added directory's repository at startup. So a home kept under
+# git needs claude's trust like a holding does; a plain one is never asked about.
+if command -v claude >/dev/null 2>&1 && [ -d "$REEVE_HOME_D" ] \
+   && hrepo=$("$BIN/reeve-trust" --repo-for "$REEVE_HOME_D" 2>/dev/null); then
+  if "$BIN/reeve-trust" --check "$hrepo" >/dev/null 2>&1; then
+    printf '  home trust  trusted by claude (%s)\n' "$hrepo"
+  elif r=$("$BIN/reeve-trust" --root-for "$hrepo" 2>/dev/null); then
+    printf '  home trust  not trusted yet, dispatch grants it (under %s)\n' "$r"
+  else
+    printf '  home trust  NOT TRUSTED by claude (%s): every claude hand stops at a startup dialog\n' "$hrepo"
+    printf '              fix it once: reeve-trust --grant %s\n' "$hrepo"
+    WARN=$((WARN+1))
+  fi
+fi
 # Not a warning either way: the grant is the liege's to give, per machine.
 if proven_delete_granted; then
   printf '  grants      proven-delete recorded (%s)\n' "$(config_file proven-delete)"
@@ -239,7 +254,7 @@ else
 fi
 
 if [ "$WARN" -gt 0 ] && command -v claude >/dev/null 2>&1; then
-  printf '\n  A holding marked NOT TRUSTED will stall every hand on a folder trust\n'
+  printf '\n  A holding, or the home, marked NOT TRUSTED will stall every hand on a folder trust\n'
   printf '  dialog it cannot answer. Fix each one once:\n'
   printf '    reeve-trust --grant <repo path>\n'
   printf '  or open that repository in claude yourself and accept the prompt.\n'

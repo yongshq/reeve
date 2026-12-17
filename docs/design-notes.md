@@ -91,6 +91,16 @@ or with no file, it refuses exactly as before: trust there stays the liege's dec
 claude 2.1.308: claude does not honour a trusted ancestor itself, a repository under one still
 raises the dialog, so the grant stays per repository.
 
+The holding is not the only repository claude asks about. Every directory the launch line adds
+beside the copy with `--add-dir` (the errand directory, inside the reeve home, and each sibling
+holding of the manor) raises the same startup dialog when it sits in an untrusted git repository,
+keyed to that repository. A hand sat sixteen hours at it for a reeve home kept under git. So
+dispatch runs the same gate, check, else grant under a trusted root, else refuse naming the
+directory and `reeve-trust --grant <repo>`, for each of those too, before anything is made, and
+`bin/reeve-doctor` reports the home's trust when it is under git. `reeve-trust --repo-for` names
+the repository each one resolves to, and none for a plain directory, which claude has never asked
+about, so a home outside git checks nothing. Only for the claude harness; any other is unchanged.
+
 This is the one genuinely harness specific thing in the system, which is why it lives in a file
 named after the harness rather than inside dispatch.
 

@@ -185,4 +185,8 @@ first launch, so `bin/reeve-doctor` checks for this and says so. Roots the liege
 `config/trusted-roots` (absolute paths, one per line, whole-line `#` comments) let dispatch make
 that per-repository grant itself for any repository under one, and refuse if the grant did not hold.
 `/`, the home directory and its ancestors are refused as too broad; `reeve-trust --roots` and
-`bin/reeve-doctor` name every skipped line and why.
+`bin/reeve-doctor` name every skipped line and why. The same holds for every directory a hand is
+given beside its copy (its errand directory in the reeve home, a sibling holding): one inside an
+untrusted git repository stalls the hand at startup too, so dispatch checks, grants under a root,
+or refuses for each of those as well, and `bin/reeve-doctor` reports the home's trust when the home
+is kept under git.

@@ -275,29 +275,144 @@ for axis in model effort; do
   fi
 done
 
+# --- what the launch line adds beyond the copy ------------------------------
+# Decided here, before the preflight, so the trust check sees every directory
+# the hand is given, and before anything is made.
+
+# A sibling is a REFERENCE, so the grant is paired with a deny that keeps it one.
+# `--add-dir` grants read and write together and there is no read-only form, so
+# the write half is taken back by a path-scoped deny written into this errand's
+# own settings file below. Verified against the installed harness: deny is
+# evaluated before allow in every scope and overrides `defaultMode: acceptEdits`,
+# and `Edit(path)` is one of only two rules the harness actually consults, so
+# this is enforcement rather than an office-text request.
+#
+# Registered checkouts, never worktrees: a sibling is somewhere to read, not
+# somewhere this errand has any business working.
+sib_args=()
+manor=$(meta_get "$id" manor '')
+for sib in $(manor_holdings "$manor"); do
+  [ "$sib" = "$holding" ] && continue
+  sib_path=$(holding_field "$sib" path '') || continue
+  [ -n "$sib_path" ] && [ -d "$sib_path" ] || continue
+  # The launch line is one string the backend word-splits, so a path holding
+  # whitespace cannot survive the trip and would arrive as two broken
+  # arguments. Said out loud and skipped rather than rendered wrong: a hand
+  # would otherwise start believing it had a grant it does not have.
+  case $sib_path in
+    *[[:space:]]*)
+      warn "holding '$sib' sits at a path containing whitespace, so it cannot be granted: $sib_path"
+      continue ;;
+  esac
+  sib_args+=(--add-dir "$sib_path")
+done
+[ ${#sib_args[@]} -gt 0 ] \
+  && info "granting read access to $(( ${#sib_args[@]} / 2 )) other holding(s) in manor '$manor'"
+
+# Per-errand permissions, copied from the office's own declaration into the
+# errand directory. Copied rather than referenced so that changing an office
+# later cannot retroactively alter what an errand already in flight may do.
+#
+# Through run(), like every other mutation here, because --dry-run promises to
+# change nothing and this was the one write that escaped it: a dry run left a
+# settings.json behind and then printed "nothing was changed". The variable still
+# carries the path afterwards, so the launch line a dry run prints is unchanged;
+# reeve-harness render only substitutes that path into a flag and never reads the
+# file, so the line stays true about what would run.
+office_settings="$REEVE_ROOT_D/offices/$office.settings.json"
+errand_settings="$(errand_dir "$id")/settings.json"
+if [ ! -f "$office_settings" ]; then
+  warn "office '$office' declares no settings.json, the hand will run on harness defaults and may stall on a permission prompt"
+  errand_settings=''
+  # The sibling grant and the deny that bounds it are one thing, so they travel
+  # together or not at all. With nowhere to write the deny, `--add-dir` would
+  # hand out read AND write into another holding's real checkout, which is hard
+  # rule 2 broken by an office that merely forgot a file.
+  if [ ${#sib_args[@]} -gt 0 ]; then
+    warn "  so the manor grant is withheld: there is nowhere to write the deny that keeps it read-only"
+    sib_args=()
+  fi
+fi
+
 # --- preflight: will this harness actually be able to start here -----------
 # claude keys folder trust to the git repository, so a worktree of an untrusted
 # repository raises a dialog no hand can answer. Refusing here costs a second;
 # discovering it later costs a hand that looks alive forever. Under a root the
 # liege trusted in config/trusted-roots, the grant is already theirs, so it is
 # made here instead.
-if [ "$harness" = claude ] && [ "$writes" != home ]; then
-  if ! "$BIN/reeve-trust" --check "$repo" >/dev/null 2>&1; then
-    if ! trust_root=$("$BIN/reeve-trust" --root-for "$repo" 2>/dev/null); then
+#
+# The same holds for every directory the launch line adds beside the copy, the
+# errand directory (under the reeve home) and each sibling holding: claude asks
+# about an added directory's repository at startup too, and a hand sat sixteen
+# hours at that dialog for a reeve home kept under git. reeve-trust --repo-for
+# names the repository claude keys each one to, and none for a plain directory,
+# which claude has never asked about. Each repository is checked once. A steward
+# works in the home and has no holding copy, so only its added directories are
+# checked. Outside every trusted root a refusal names the one-line fix and never
+# grants: folder trust is the liege's.
+#
+# trust_gate <repo> <what> [<dir>]  check, else grant under a root, else refuse
+# and exit. <what> is `holding`, or names the added directory <dir>.
+trust_gate() {
+  local repo=$1 what=$2 dir=${3:-} for='' trust_root granted
+  [ "$what" = holding ] || for=" (for $what $dir)"
+  if "$BIN/reeve-trust" --check "$repo" >/dev/null 2>&1; then
+    [ "$dry" = yes ] && printf '  would check trust: %s%s: trusted\n' "$repo" "$for"
+    return 0
+  fi
+  if ! trust_root=$("$BIN/reeve-trust" --root-for "$repo" 2>/dev/null); then
+    [ "$dry" = yes ] && printf '  would refuse: %s%s is not trusted, under no trusted root\n' "$repo" "$for"
+    if [ "$what" = holding ]; then
       printf 'reeve: refusing to dispatch into %s\n' "$repo" >&2
       "$BIN/reeve-trust" --check "$repo" 2>&1 >/dev/null | sed 's/^/  /' >&2
-      exit 1
-    elif [ "$dry" = yes ]; then
-      printf '  would grant trust: %s, under trusted root %s\n' "$repo" "$trust_root"
-    elif granted=$("$BIN/reeve-trust" --grant "$repo" 2>&1) \
-         && "$BIN/reeve-trust" --check "$repo" >/dev/null 2>&1; then
-      info "trust granted: $repo, under trusted root $trust_root ($(printf '%s\n' "$granted" | sed -n 's/^  backup: /backup /p'))"
     else
-      printf 'reeve: refusing to dispatch into %s: granting trust under %s failed\n' "$repo" "$trust_root" >&2
-      printf '%s\n' "$granted" | sed 's/^/  /' >&2
-      exit 1
+      printf 'reeve: refusing to dispatch %s: claude would stop at a folder trust dialog no hand can answer\n' "$id" >&2
+      printf '  the hand is given %s %s, part of the repository %s, which claude does not trust\n' "$what" "$dir" "$repo" >&2
+      printf '  fix it once: reeve-trust --grant %s\n' "$repo" >&2
+      printf '  or open that repository in claude yourself and accept the prompt\n' >&2
     fi
+    exit 1
+  elif [ "$dry" = yes ]; then
+    printf '  would grant trust: %s%s, under trusted root %s\n' "$repo" "$for" "$trust_root"
+  elif granted=$("$BIN/reeve-trust" --grant "$repo" 2>&1) \
+       && "$BIN/reeve-trust" --check "$repo" >/dev/null 2>&1; then
+    info "trust granted: $repo$for, under trusted root $trust_root ($(printf '%s\n' "$granted" | sed -n 's/^  backup: /backup /p'))"
+  else
+    if [ "$what" = holding ]; then
+      printf 'reeve: refusing to dispatch into %s: granting trust under %s failed\n' "$repo" "$trust_root" >&2
+    else
+      printf 'reeve: refusing to dispatch %s: granting trust to %s%s under %s failed\n' "$id" "$repo" "$for" "$trust_root" >&2
+    fi
+    printf '%s\n' "$granted" | sed 's/^/  /' >&2
+    exit 1
   fi
+}
+
+if [ "$harness" = claude ]; then
+  trust_seen=''
+  if [ "$writes" != home ]; then
+    trust_gate "$repo" holding
+    trust_seen=$("$BIN/reeve-trust" --repo-for "$repo" 2>/dev/null) || trust_seen=''
+  fi
+  # The errand directory is the one reeve-harness render grants, the brief's own.
+  # A harness declaring no dirs_flag adds nothing, so has nothing more to check.
+  trust_dirs=()
+  if [ -n "$("$BIN/reeve-harness" get "$harness" dirs_flag '')" ]; then
+    trust_dirs=("errand folder|$(dirname "$brief")")
+    for a in ${sib_args+"${sib_args[@]}"}; do
+      [ "$a" = --add-dir ] || trust_dirs+=("sibling holding|$a")
+    done
+  fi
+  for td in ${trust_dirs+"${trust_dirs[@]}"}; do
+    what=${td%%|*}; dir=${td#*|}
+    if ! trepo=$("$BIN/reeve-trust" --repo-for "$dir" 2>/dev/null); then
+      [ "$dry" = yes ] && printf '  would check trust: %s %s: in no git repository, claude asks nothing\n' "$what" "$dir"
+      continue
+    fi
+    case $'\n'"$trust_seen"$'\n' in *$'\n'"$trepo"$'\n'*) continue ;; esac
+    trust_seen="$trust_seen${trust_seen:+$'\n'}$trepo"
+    trust_gate "$trepo" "$what" "$dir"
+  done
 fi
 
 # --- the worktree ----------------------------------------------------------
@@ -482,62 +597,10 @@ else
   [ -n "$target" ] || { rollback_copy; die "backend '$backend' returned an empty target"; }
 fi
 
-# A sibling is a REFERENCE, so the grant is paired with a deny that keeps it one.
-# `--add-dir` grants read and write together and there is no read-only form, so
-# the write half is taken back by a path-scoped deny written into this errand's
-# own settings file below. Verified against the installed harness: deny is
-# evaluated before allow in every scope and overrides `defaultMode: acceptEdits`,
-# and `Edit(path)` is one of only two rules the harness actually consults, so
-# this is enforcement rather than an office-text request.
-#
-# Registered checkouts, never worktrees: a sibling is somewhere to read, not
-# somewhere this errand has any business working.
-sib_args=()
-manor=$(meta_get "$id" manor '')
-for sib in $(manor_holdings "$manor"); do
-  [ "$sib" = "$holding" ] && continue
-  sib_path=$(holding_field "$sib" path '') || continue
-  [ -n "$sib_path" ] && [ -d "$sib_path" ] || continue
-  # The launch line is one string the backend word-splits, so a path holding
-  # whitespace cannot survive the trip and would arrive as two broken
-  # arguments. Said out loud and skipped rather than rendered wrong: a hand
-  # would otherwise start believing it had a grant it does not have.
-  case $sib_path in
-    *[[:space:]]*)
-      warn "holding '$sib' sits at a path containing whitespace, so it cannot be granted: $sib_path"
-      continue ;;
-  esac
-  sib_args+=(--add-dir "$sib_path")
-done
-[ ${#sib_args[@]} -gt 0 ] \
-  && info "granting read access to $(( ${#sib_args[@]} / 2 )) other holding(s) in manor '$manor'"
+# The office's settings are copied into the errand directory here, decided
+# above, before the trust preflight, because the sibling grant rides on them.
+[ -n "$errand_settings" ] && run cp "$office_settings" "$errand_settings"
 
-# Per-errand permissions, copied from the office's own declaration into the
-# errand directory. Copied rather than referenced so that changing an office
-# later cannot retroactively alter what an errand already in flight may do.
-#
-# Through run(), like every other mutation here, because --dry-run promises to
-# change nothing and this was the one write that escaped it: a dry run left a
-# settings.json behind and then printed "nothing was changed". The variable still
-# carries the path afterwards, so the launch line a dry run prints is unchanged;
-# reeve-harness render only substitutes that path into a flag and never reads the
-# file, so the line stays true about what would run.
-office_settings="$REEVE_ROOT_D/offices/$office.settings.json"
-errand_settings="$(errand_dir "$id")/settings.json"
-if [ -f "$office_settings" ]; then
-  run cp "$office_settings" "$errand_settings"
-else
-  warn "office '$office' declares no settings.json, the hand will run on harness defaults and may stall on a permission prompt"
-  errand_settings=''
-  # The sibling grant and the deny that bounds it are one thing, so they travel
-  # together or not at all. With nowhere to write the deny, `--add-dir` would
-  # hand out read AND write into another holding's real checkout, which is hard
-  # rule 2 broken by an office that merely forgot a file.
-  if [ ${#sib_args[@]} -gt 0 ]; then
-    warn "  so the manor grant is withheld: there is nowhere to write the deny that keeps it read-only"
-    sib_args=()
-  fi
-fi
 
 # Take the write half of every sibling grant back, in this errand's own copy of
 # the office settings. Written here rather than declared in the office, because

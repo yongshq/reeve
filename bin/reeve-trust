@@ -7,6 +7,9 @@
 #   reeve-trust --grant <repo-path>     record trust, after backing the file up
 #   reeve-trust --root-for <repo-path>  print the trusted root it sits under,
 #                                       exit 0 if one, 1 if none
+#   reeve-trust --repo-for <dir>        print the repository claude keys this
+#                                       directory's trust to, exit 0; exit 1,
+#                                       printing nothing, if it is in none
 #   reeve-trust --roots                 the trusted roots, as resolved, then each
 #                                       skipped line as `skipped <line> (<why>)`
 #   reeve-trust --list
@@ -28,6 +31,14 @@
 # Measured on claude 2.1.308: claude itself does not honour a trusted ancestor,
 # a repository under one still raises the dialog, so the grant is per repository
 # either way.
+#
+# --repo-for is for a directory a launch line adds beside the working copy
+# (claude's --add-dir: the errand directory, a sibling holding). Measured on
+# claude 2.1.345: an added directory inside an untrusted git repository raises
+# its own startup trust dialog, keyed to that repository, so a reeve home kept
+# under git stalls every hand until the home is trusted. A plain directory in no
+# repository has never raised one, and claude has never recorded one, so
+# dispatch checks only what this prints.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/reeve-lib.sh"
 
@@ -89,7 +100,7 @@ trusted_roots() { trusted_roots_scan | sed -n 's/^root //p'; }
 
 mode=${1:-}; target=${2:-}
 case $mode in
-  --check|--grant|--root-for)
+  --check|--grant|--root-for|--repo-for)
     [ -n "$target" ] || die "$mode needs a repository path"
     [ -d "$target" ] || die "no such directory: $target"
     # trust follows the repository, so resolve to its toplevel first. A linked
@@ -109,6 +120,11 @@ case $mode in
   --roots) trusted_roots_scan | sed -e 's/^root //' ; exit 0 ;;
   *) print_help "$0"; exit 0 ;;
 esac
+
+if [ "$mode" = --repo-for ]; then
+  [ -n "$common" ] || exit 1
+  printf '%s\n' "$target"; exit 0
+fi
 
 if [ "$mode" = --root-for ]; then
   real=$(canon_path "$target") || exit 1
