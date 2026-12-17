@@ -495,7 +495,8 @@ straight after it, inside `config/resume-window`; on the liege's resume, which a
 routed to only in the session that got that offer, `reeve-session-start --resume` does the same.
 A pane reeve still alive by its heartbeat is offered too, as its crash restart, the offer saying it
 goes through only once that session is gone: until then `--resume` refuses. Left untaken past that
-window, such a session was not the restart, and the next one is not offered. Do the steps above they did not. A handoff stays for long breaks and other harnesses.
+window by its statusline heartbeat (the gauge's `seen`; without the gauge, never), such a session
+was not the restart, and the next one is not offered. Do the steps above they did not. A handoff stays for long breaks and other harnesses.
 
 If a file is absent, that means absent, not empty: `liege.md` absent means you have learned nothing
 about the liege yet, and `manors.md` absent means rebuild it with `bin/reeve-survey`.

@@ -468,7 +468,7 @@ if [ "$same" = no ]; then
     if [ "$mode" = resume ]; then
       left=$(( $(num "$(config_get session-stale 900)" 900) - age + 1 ))
       [ "$left" -gt 0 ] || left=1
-      quit "reeve $name's session $old is still alive by its heartbeat (seen ${age}s ago, inside config/session-stale) and left no trail, so it is not to be taken over yet. if it crashed, resume goes through once it is gone, in about ${left}s"
+      quit "reeve $name's session $old is still alive by its heartbeat (seen ${age}s ago, inside config/session-stale) and left no trail, so it is not to be taken over yet. if it crashed, resume goes through once it is gone, in about ${left}s: say resume again in this session then, since a new session opened here after that will not be offered it"
     fi
   fi
 fi
@@ -514,8 +514,8 @@ if [ "$offer" = yes ]; then
   if [ -n "$f" ]; then
     ctx="Reeve offer: reeve $name's session $old ended in this place ($reason, $when)."
   elif [ "$oalive" = yes ]; then
-    line="$name was here, say resume to pick up once its old session is gone (it still reads alive)."
-    ctx="Reeve offer: reeve $name's session $old was the last reeve in this pane, last seen $when, left no trail, and still reads alive (seen inside config/session-stale): it crashed and this is its restart, or this session runs nested inside it. --resume refuses until it is gone (about $(( $(num "$(config_get session-stale 900)" 900) - age + 1 ))s), and if it refuses, tell the liege that."
+    line="$name was here, say resume in this session to pick up once its old session is gone (it still reads alive); a new session opened here after that will not be offered it."
+    ctx="Reeve offer: reeve $name's session $old was the last reeve in this pane, last seen $when, left no trail, and still reads alive (seen inside config/session-stale): it crashed and this is its restart, or this session runs nested inside it. --resume refuses until it is gone (about $(( $(num "$(config_get session-stale 900)" 900) - age + 1 ))s), and if it refuses, tell the liege that, and to say resume again in this session once it is gone: a new session opened here after that will not be offered it."
   else
     ctx="Reeve offer: reeve $name's session $old was the last reeve in this pane, last seen $when, and left no trail when it ended."
   fi

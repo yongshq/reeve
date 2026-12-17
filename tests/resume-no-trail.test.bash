@@ -350,12 +350,13 @@ reeve live-reeve Bran "$NOW" "$P"
 printf 'office=scout\nbackend=stub\ndispatched=2026-10-07T10:00:00\nsession=live-reeve\nreeve=Bran\n' > "$REEVE_HOME/state/e1.meta"
 mkdir -p "$REEVE_HOME/errands/e1"; printf 'working: started\n' > "$REEVE_HOME/errands/e1/status"
 OUT=$(hook SessionStart child "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
-ck_eq '6E pane reeve alive: offered, promising nothing' "$(sys_of "$OUT")" 'Bran was here, say resume to pick up once its old session is gone (it still reads alive).'
+ck_eq '6E pane reeve alive: offered, promising nothing' "$(sys_of "$OUT")" 'Bran was here, say resume in this session to pick up once its old session is gone (it still reads alive); a new session opened here after that will not be offered it.'
 OUT=$(prompt child resume | env $H "$ROUTE" 2>&1)
 ck_has '6E ... resume routed, saying it is still alive' "$OUT" 'Its old session still reads alive'
 OUT=$(REEVE_SESSION=child env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
 ck_eq '6E ... --resume refused' "$RC" 1
 ck_has '6E ... said' "$OUT" 'still alive'
+ck_has '6E ... and to say resume again here' "$OUT" 'say resume again in this session then'
 ck_eq '6E ... no name claimed' "$(cat "$REEVE_HOME/state/sessions/child/name" 2>/dev/null)" ''
 ck_eq '6E ... nothing adopted' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" live-reeve
 ck_eq '6E ... no successor' "$(ls "$REEVE_HOME/state/sessions/live-reeve/successor" 2>/dev/null)" ''
@@ -383,7 +384,7 @@ OUT=$(REEVE_SESSION=doc "$ROOT/bin/reeve-doctor" 2>&1)
 ck_has '6 doctor: the configured named window' "$OUT" '10 day(s) for a reeve'"'"'s named record'
 
 echo '--- 7. a crash, and the pane reopened at once ---'
-ALIVE_LINE='Bran was here, say resume to pick up once its old session is gone (it still reads alive).'
+ALIVE_LINE='Bran was here, say resume in this session to pick up once its old session is gone (it still reads alive); a new session opened here after that will not be offered it.'
 # F. Bran (no trail) last seen 60s ago: its claude crashed and the liege runs
 # claude again in the same pane. s1 is offered and routed now; --resume refuses
 # while the heartbeat is fresh and takes it once past session-stale.
@@ -394,6 +395,7 @@ mkdir -p "$REEVE_HOME/errands/e1"; printf 'working: started\n' > "$REEVE_HOME/er
 OUT=$(hook SessionStart s1 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
 ck_eq '7F reopened at 60s: offered' "$(sys_of "$OUT")" "$ALIVE_LINE"
 ck_has '7F ... the context says --resume waits' "$(ctx_of "$OUT")" '--resume refuses until it is gone'
+ck_has '7F ... and to say resume again here' "$(ctx_of "$OUT")" 'say resume again in this session once it is gone: a new session opened here after that will not be offered it'
 ck_eq '7F ... recorded alive-offered' "$(cat "$REEVE_HOME/state/sessions/s1/offer" 2>/dev/null)" 'crashed alive-offered'
 OUT=$(prompt s1 resume | env $H "$ROUTE" 2>&1)
 ck_has '7F ... bare resume routed' "$OUT" 'reeve Bran (session crashed), the last reeve in this pane'
@@ -403,6 +405,7 @@ ck_eq '7F ... --check: routable, still alive' "$OUT|$RC" 'crashed Bran pane-aliv
 OUT=$(REEVE_SESSION=s1 env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
 ck_eq '7F ... --resume while the heartbeat is fresh: refused' "$RC" 1
 ck_has '7F ... said, with when' "$OUT" 'resume goes through once it is gone, in about'
+ck_has '7F ... and to say resume again here' "$OUT" 'say resume again in this session then, since a new session opened here after that will not be offered it'
 ck_eq '7F ... no name claimed' "$(cat "$REEVE_HOME/state/sessions/s1/name" 2>/dev/null)" ''
 ck_eq '7F ... nothing adopted' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" crashed
 ck_eq '7F ... no successor' "$(ls "$REEVE_HOME/state/sessions/crashed/successor" 2>/dev/null)" ''

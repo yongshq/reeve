@@ -156,7 +156,8 @@ nested inside the live reeve. The crash restart is favoured: it is offered and r
 saying it goes through only once the old session is gone, and `--resume`, with the name claim,
 refuses until the heartbeat is stale. Such a session withholds a later one in the pane only once it
 outlived that window without resuming (its own heartbeat past the reeve's last plus
-`config/session-stale`): until then it may have been the reeve's own restart, and after that it was
+`config/session-stale`, read from the `seen` the statusline gauge writes, see `## The gauge`, so
+without the gauge such a session never withholds a later one): until then it may have been the reeve's own restart, and after that it was
 the session in between. Any other session that found the reeve and did not resume it withholds at
 once. A bare `resume` is routed only where an offer was actually made: a start that found the reeve
 and offered nothing, a live rival holding its name for one, is never routed, even once the rival is
