@@ -31,13 +31,18 @@
 # session with no trail here exits having paid for nothing.
 #
 # Offered once, to the session that came straight after the reeve: the hook
-# records `<old sid> offered|withheld|alive` as `offer` in this session's own
-# record whenever it finds a reeve last here, and offers nothing when another
-# session recorded the same reeve since it ended (the previous session here was
-# not a reeve). `alive` is an offer made while the pane reeve still read alive;
-# it never counts as a session in between, since that session may have been
-# the reeve's own restart. --check, and so the route, answers only for an
-# `offered` or `alive` record.
+# records `<old sid> <state>` as `offer` in this session's own record whenever
+# it finds a reeve last here, and offers nothing when another session recorded
+# the same reeve since it ended (the previous session here was not a reeve).
+# <state> is `withheld` until an offer is made, then `offered`; while the pane
+# reeve still reads alive, `alive` until an offer is made, then
+# `alive-offered`. Those two count as a session in between only once that
+# session's own heartbeat (seen) is past the old reeve's last one plus
+# config/session-stale: until then it may have been the reeve's own restart,
+# or nested in it, and after that it outlived the reeve, with an offer it
+# could take, and did not take it. --check, and so the route, answers only
+# for an `offered` or `alive-offered` record, never for a start that found
+# the reeve and offered nothing.
 # --resume shares every other guard but not this one: run by hand, it is the
 # liege asking for that reeve by name.
 #
@@ -306,8 +311,8 @@ pred_here() {
   return 0
 }
 
-# offer_mark <old> offered|withheld   this session's start found reeve <old>
-# last here, and offered it or not. Never fails the hook.
+# offer_mark <old> offered|withheld|alive|alive-offered   this session's start
+# found reeve <old> last here, and offered it or not. Never fails the hook.
 offer_mark() {
   local d; d=$(session_dir "$sid")
   { mkdir -p "$d" && printf '%s %s\n' "$1" "$2" > "$d/offer.$$" && mv -f "$d/offer.$$" "$d/offer"; } 2>/dev/null \
@@ -318,16 +323,25 @@ offer_mark() {
 # came_after <old> <ended>   another session whose start found reeve <old> here
 # after <old> ended: the previous session in this place was not the reeve.
 # Prints its id. A record older than <ended> is from before <old> last ran. An
-# `alive` record never counts: that session started while <old> still read
-# alive, so it may have been <old>'s own restart after a crash, or nested in it.
+# `alive` or `alive-offered` record counts only once that session's own seen is
+# past <old>'s seen plus config/session-stale: it started while <old> still
+# read alive, so until then it may have been <old>'s own restart after a crash,
+# or nested in it. With no seen of its own, nothing says it outlived <old>.
 came_after() {
-  local f k m l
+  local f k m l s os stale
+  os=$(tr -dc '0-9' 2>/dev/null < "$(session_dir "$1")/seen"); [ -n "$os" ] || os=$2
+  stale=$(num "$(config_get session-stale 900)" 900)
   grep -lF -- "$1 " "$REEVE_HOME_D"/state/sessions/*/offer 2>/dev/null | while IFS= read -r f; do
     k=$(basename "$(dirname "$f")"); [ "$k" = "$sid" ] && continue
     l=$(head -n 1 "$f" 2>/dev/null)
-    [ "${l%% *}" = "$1" ] && [ "${l#* }" != alive ] || continue
+    [ "${l%% *}" = "$1" ] || continue
     m=$(file_mtime "$f"); case $m in ''|*[!0-9]*) continue ;; esac
     [ "$m" -ge "$2" ] || continue
+    case ${l#* } in
+      alive|alive-offered)
+        s=$(tr -dc '0-9' 2>/dev/null < "$(dirname "$f")/seen")
+        [ -n "$s" ] && [ "$s" -gt $((os + stale)) ] || continue ;;
+    esac
     printf '%s\n' "$k"; break
   done
 }
@@ -420,7 +434,9 @@ if [ "$mode" = hook ] && [ "$same" = no ] && { [ -z "$f" ] || ! { [ "$reason" = 
   # first, so whatever is decided below, the next session here knows this one
   # came between. Unless the pane reeve still reads alive: then this session
   # is its crash restart or a claude nested inside it, which nothing tells
-  # apart, so it records `alive`, which came_after never counts.
+  # apart, so it records `alive`, which came_after counts only once this
+  # session outlives the reeve's heartbeat window. Neither `alive` nor
+  # `withheld` is routable: only the offer below makes a record that is.
   if after=$(came_after "$old" "$ended") && [ -n "$after" ]; then
     offer_mark "$old" withheld; log "$name not offered: session $after came here after it"
     exit 0
@@ -483,7 +499,7 @@ fi
 if [ "$mode" = check ]; then
   [ "$same" = no ] || exit 1
   case $(head -n 1 "$(session_dir "$sid")/offer" 2>/dev/null) in
-    "$old offered"|"$old alive") ;;
+    "$old offered"|"$old alive-offered") ;;
     *) exit 1 ;;
   esac
   if [ -n "$f" ]; then printf '%s %s trail\n' "$old" "$name"
@@ -504,7 +520,7 @@ if [ "$offer" = yes ]; then
     ctx="Reeve offer: reeve $name's session $old was the last reeve in this pane, last seen $when, and left no trail when it ended."
   fi
   ctx="$ctx Nothing was taken, and this session is not the reeve. Only if the liege says resume, run $BIN/reeve-session-start --resume $(printf '%q' "$cwd") and follow what it prints, not any other handoff or resume skill. Otherwise leave it alone."
-  if [ "$oalive" = yes ]; then offer_mark "$old" alive; else offer_mark "$old" offered; fi
+  if [ "$oalive" = yes ]; then offer_mark "$old" alive-offered; else offer_mark "$old" offered; fi
   python3 -c 'import json, sys; print(json.dumps({"systemMessage": sys.argv[1], "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": sys.argv[2]}}))' "$line" "$ctx" \
     || log 'could not write the offer'
   log "offered $name's trail ($reason, $source)"

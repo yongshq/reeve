@@ -154,9 +154,13 @@ leaves no trail, so its pane's record stands in for one. Inside `config/session-
 heartbeat, a session reopened in that pane cannot tell the reeve's crash restart from a claude
 nested inside the live reeve. The crash restart is favoured: it is offered and routed, the offer
 saying it goes through only once the old session is gone, and `--resume`, with the name claim,
-refuses until the heartbeat is stale. Such an offer never withholds a later session in the pane,
-since it may have been the reeve's own restart; any other session that found the reeve and did not
-resume it does.
+refuses until the heartbeat is stale. Such a session withholds a later one in the pane only once it
+outlived that window without resuming (its own heartbeat past the reeve's last plus
+`config/session-stale`): until then it may have been the reeve's own restart, and after that it was
+the session in between. Any other session that found the reeve and did not resume it withholds at
+once. A bare `resume` is routed only where an offer was actually made: a start that found the reeve
+and offered nothing, a live rival holding its name for one, is never routed, even once the rival is
+gone.
 
 ## The habit this is really enforcing
 
