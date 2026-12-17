@@ -261,12 +261,14 @@ go a
 eq  "8 a sibling holding outside every root: dispatch refuses" "$RC" 1
 has "8 naming the sibling"                                  "$ERR" "sibling holding $SCRATCH/outside/d"
 has "8 with its fix"                                        "$ERR" "reeve-trust --grant $SCRATCH/outside/d"
+nas "8 and never claims it was granting access to it"      "$OUT$ERR" "granting read access"
 eq  "8 before any copy"                                     "$(copies)" "$c_before"
 eq  "8 or endpoint"                                         "$(endpoints)" "$e_before"
 printf '8 refused: %s\n' "$(printf '%s\n' "$ERR" | head -n 1)"
 "$TRUST" --grant "$SCRATCH/outside/d" >/dev/null 2>&1
 go a
 eq  "8 once the sibling is trusted, dispatch goes"          "$RC" 0
+has "8 and only then says it grants read access"          "$OUT" "granting read access to 1 other holding(s) in manor 'm'"
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

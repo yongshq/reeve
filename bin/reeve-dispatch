@@ -306,8 +306,6 @@ for sib in $(manor_holdings "$manor"); do
   esac
   sib_args+=(--add-dir "$sib_path")
 done
-[ ${#sib_args[@]} -gt 0 ] \
-  && info "granting read access to $(( ${#sib_args[@]} / 2 )) other holding(s) in manor '$manor'"
 
 # Per-errand permissions, copied from the office's own declaration into the
 # errand directory. Copied rather than referenced so that changing an office
@@ -414,6 +412,10 @@ if [ "$harness" = claude ]; then
     trust_gate "$trepo" "$what" "$dir"
   done
 fi
+# Said only once the preflight has passed, so a dispatch refused for a sibling's
+# trust never claims it was granting access to it.
+[ ${#sib_args[@]} -gt 0 ] \
+  && info "granting read access to $(( ${#sib_args[@]} / 2 )) other holding(s) in manor '$manor'"
 
 # --- the worktree ----------------------------------------------------------
 # Created with git, not with the backend. `git worktree` behaves identically
