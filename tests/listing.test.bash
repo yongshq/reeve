@@ -427,13 +427,15 @@ printf 'waiting\n' > "$STUB_ATTN"; watch 2400; watch 2490
 has "10 waiting: a new dialog wakes again"                   "$OUT" 'r-1 is waiting'
 eq  "10 waiting: with a new since"                           "$(at 2490)" "$((NOW + 2400)) null null"
 
-echo "--- 11. a quiet reeve, kept listed by the gauge's timer ---"
-# A reeve with no errand in flight is listed only while live. Its heartbeat is
-# the `seen` the statusline gauge writes, and a statusline re-runs only on
-# events unless statusLine.refreshInterval sets a timer. The gauge here is the
-# one docs/context-and-handoff.md tells the liege to install, run as its timer
-# would run it while the session sits idle; once the session ends nothing runs
-# it, and the reeve drops out at session-stale exactly as before.
+echo "--- 11. a quiet reeve, listed while the gauge runs (existing behavior) ---"
+# Pins behavior that predates the refreshInterval change and passes without
+# it: the documented gauge writes a fresh `seen`, and the listing keeps a
+# reeve with no errand in flight live for session-stale after that write and
+# no longer. That is the pairing reeve-doctor's refreshInterval advice relies
+# on, so a change to either side that broke it fails here. It does not test
+# the timer itself, which is Claude Code's and outside this repository: the
+# gauge is run by hand, as a timer would run it while the session sits idle.
+# The doctor's check is covered by tests/doctor-heartbeat.test.bash.
 GAUGE=$(awk '/^if \[ -n "\$ctx_pct" \]/ { on = 1 } on { print } on && /^fi$/ { exit }' \
           "$ROOT/docs/context-and-handoff.md")
 if [ -z "$GAUGE" ]; then

@@ -134,51 +134,99 @@ fi
 # change) unless statusLine.refreshInterval sets a timer. Without one, a reeve
 # waiting on the liege reads gone once session-stale passes: it drops out of
 # reeve-listing and out of a multiplexer's reeves, until its next turn. With
-# one inside session-stale, `seen` stays fresh while the session is open and
-# stops the moment it ends or crashes, which is the signal session_state reads.
-# Read from the user settings, where the gauge is installed.
+# one well inside session-stale, `seen` stays fresh while the session is open
+# and stops the moment it ends or crashes, which is the signal session_state
+# reads.
+#
+# Well inside means at most half of it: a run lands interval plus a debounce
+# plus the gauge's own runtime after the last, so an interval just under
+# session-stale still lets a quiet reeve flicker out every cycle. The fix it
+# suggests is derived the same way, half of session-stale capped at 60s.
+#
+# Which settings: the files Claude Code itself reads for a session started
+# here, highest precedence first, and the first that sets statusLine decides,
+# since the docs say a key set higher overrides one set lower and are silent on
+# merging an object key. Project local is .claude/settings.local.json at the
+# repository root (the main checkout's root for a worktree, this directory
+# outside a repository or when that root is the home), shared project is this
+# directory's .claude/settings.json, then the user's. Managed settings and
+# --settings are not read. Every verdict names the file it came from.
 if command -v claude >/dev/null 2>&1; then
   cset="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
   hstale=$(config_get session-stale 900)
   case $hstale in ''|*[!0-9]*) hstale=900 ;; esac
-  hb=unchecked
-  command -v python3 >/dev/null 2>&1 && { hb=$(python3 -I -c '
-import json, sys
-try:
-    s = json.load(open(sys.argv[1]))
-except FileNotFoundError:
-    print("none"); sys.exit()
-except Exception:
-    print("unreadable"); sys.exit()
-sl = s.get("statusLine") if isinstance(s, dict) else None
-if not isinstance(sl, dict) or not sl.get("command"):
-    print("none"); sys.exit()
-r = sl.get("refreshInterval")
-ok = isinstance(r, (int, float)) and not isinstance(r, bool) and r >= 1
-print("every %d" % int(r) if ok else "unset")
-' "$cset" 2>/dev/null) || hb=unreadable; }
+  hsug=$(( hstale / 2 )); [ "$hsug" -le 60 ] || hsug=60; [ "$hsug" -ge 1 ] || hsug=1
+  ldir=$PWD
+  if common=$(git -C "$PWD" rev-parse --git-common-dir 2>/dev/null) \
+     && common=$(cd "$PWD" && cd "$common" 2>/dev/null && pwd -P); then
+    case $common in
+      */.git) lroot=${common%/.git} ;;
+      *)      lroot=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null) ;;
+    esac
+    [ -n "$lroot" ] && [ "$lroot" != "$(cd "$HOME" 2>/dev/null && pwd -P)" ] && ldir=$lroot
+  fi
+  hb=unchecked hfile=$cset
+  command -v python3 >/dev/null 2>&1 && {
+    hb=$(python3 -I -c '
+import json, math, os, sys
+stale, files = int(sys.argv[1]), sys.argv[2:]
+done = set()
+for p in files:
+    rp = os.path.realpath(p)
+    if rp in done:
+        continue
+    done.add(rp)
+    try:
+        with open(p) as fh:
+            s = json.load(fh)
+    except FileNotFoundError:
+        continue
+    except Exception:
+        print("unreadable\t" + p); sys.exit()
+    if not isinstance(s, dict) or "statusLine" not in s:
+        continue
+    sl = s["statusLine"]
+    if not isinstance(sl, dict) or not sl.get("command"):
+        print("none\t" + p); sys.exit()
+    r = sl.get("refreshInterval")
+    if not isinstance(r, (int, float)) or isinstance(r, bool) or (math.isfinite(r) and r < 1):
+        print("unset\t" + p); sys.exit()
+    if not math.isfinite(r) or r > 86400:
+        print("bad %s\t%s" % (json.dumps(r), p)); sys.exit()
+    shown = str(int(r)) if r == int(r) else str(r)
+    print("%s %s\t%s" % ("ok" if 2 * r <= stale else "slow", shown, p)); sys.exit()
+print("none\t" + files[-1])
+' "$hstale" "$ldir/.claude/settings.local.json" "$PWD/.claude/settings.json" "$cset" 2>/dev/null) \
+      || hb=unreadable
+    tab=$(printf '\t')
+    case $hb in *"$tab"*) hfile=${hb#*"$tab"}; hb=${hb%%"$tab"*} ;; esac
+  }
   case $hb in
-    'every '*)
-      n=${hb#every }
-      if [ "$n" -lt "$hstale" ]; then
-        printf '  heartbeat  statusline re-run every %ss while idle, inside session-stale (%ss)\n' "$n" "$hstale"
-      else
-        printf '  heartbeat  statusline re-run every %ss, not inside session-stale (%ss): a quiet\n' "$n" "$hstale"
-        printf '             reeve reads gone between runs. Set statusLine.refreshInterval lower in %s\n' "$cset"
-        WARN=$((WARN+1))
-      fi ;;
+    'ok '*)
+      printf '  heartbeat  statusline re-run every %ss while idle, inside half of session-stale (%ss)\n' "${hb#ok }" "$hstale"
+      printf '             read from %s\n' "$hfile" ;;
+    'slow '*)
+      printf '  heartbeat  statusline re-run every %ss, more than half of session-stale (%ss): a\n' "${hb#slow }" "$hstale"
+      printf '             quiet reeve can read gone between runs. Set "refreshInterval": %s\n' "$hsug"
+      printf '             in statusLine in %s\n' "$hfile"
+      WARN=$((WARN+1)) ;;
+    'bad '*)
+      printf '  heartbeat  statusline refreshInterval %s in %s is not a usable\n' "${hb#bad }" "$hfile"
+      printf '             number of seconds, so whether a quiet reeve stays live is unknown.\n'
+      printf '             Set "refreshInterval": %s in statusLine there\n' "$hsug"
+      WARN=$((WARN+1)) ;;
     unset)
-      printf '  heartbeat  statusline has no refreshInterval (%s): a reeve quiet past\n' "$cset"
+      printf '  heartbeat  statusline has no refreshInterval (%s): a reeve quiet past\n' "$hfile"
       printf '             session-stale (%ss) reads gone and drops out of reeve-listing\n' "$hstale"
-      printf '             fix it once: add "refreshInterval": 60 to statusLine there\n'
+      printf '             fix it once: add "refreshInterval": %s to statusLine there\n' "$hsug"
       WARN=$((WARN+1)) ;;
     none)
-      printf '  heartbeat  no statusline in %s, so no gauge: a reeve reads live only\n' "$cset"
+      printf '  heartbeat  no statusline in %s, so no gauge: a reeve reads live only\n' "$hfile"
       printf '             while its commands run. Install the gauge (docs/context-and-handoff.md)\n'
-      printf '             with "refreshInterval": 60 in statusLine\n'
+      printf '             with "refreshInterval": %s in statusLine\n' "$hsug"
       WARN=$((WARN+1)) ;;
     unreadable)
-      printf '  heartbeat  could not read %s, so whether a quiet reeve stays live is unknown\n' "$cset"
+      printf '  heartbeat  could not read %s, so whether a quiet reeve stays live is unknown\n' "$hfile"
       WARN=$((WARN+1)) ;;
     *)
       printf '  heartbeat  not checked: python3 missing\n' ;;

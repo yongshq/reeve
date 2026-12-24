@@ -41,7 +41,12 @@
 #              refreshInterval inside session-stale (reeve-doctor checks), and
 #              never once it ends or crashes. Without that timer it is written
 #              only on activity, so a reeve quiet past session-stale with no
-#              errand in flight drops out until its next turn
+#              errand in flight drops out until its next turn. The cost of the
+#              timer: a reeve that dies without its SessionEnd hook (a crash,
+#              a killed terminal) reads live for up to session-stale after
+#              death, however long it sat idle first, where without the timer
+#              one idle past session-stale read gone at once. A heartbeat
+#              cannot tell idle from crashed sooner; see session_state
 #   errands    each record that was dispatched and is not torn down, a finished
 #              one included until its cleanup
 #   hand_state the reconciled state, bin/reeve-lib.sh's status_reconcile:

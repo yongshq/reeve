@@ -727,6 +727,15 @@ sessions_prune_maybe() {
   sessions_prune >/dev/null
 }
 
+# session_state: alive while `seen` is inside session-stale. With the
+# statusline timer that keeps an idle reeve's seen fresh (reeve-doctor's
+# heartbeat check), a reeve that dies without SessionEnd, a crash or a killed
+# terminal, reads alive for up to session-stale after death however long it
+# was idle before: until then a resume in its pane, reeve-adopt of its errands
+# and reeve-name claim of its name all refuse. Without the timer, one idle past
+# session-stale and then killed read dead at once, but an idle live one read
+# dead too. The bound is session-stale either way; config/session-stale is the
+# one lever on it.
 session_state() { # session_state <sid> -> alive | dead | unknown
   local s=$1 f now seen
   [ -n "$s" ] || { printf 'unknown\n'; return; }
