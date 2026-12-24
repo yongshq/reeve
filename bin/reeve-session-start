@@ -13,6 +13,8 @@
 #       this session's own start offered that reeve and every guard below still
 #       passes, <kind> trail, pane, or pane-alive for a pane reeve that still
 #       reads alive; else nothing, exit 1. Writes nothing.
+# By this script itself, for steps 2 and 3 below, never by hand:
+#   bin/reeve-session-start --carry <old sid> <name> <same> <out>
 # And on its own:
 #   bin/reeve-session-start --digest <transcript.jsonl>...   print the digest only
 #
@@ -82,6 +84,12 @@
 #      about 6k tokens
 # A resume of the very session that ended (`claude --resume`, same id) already
 # holds its conversation, so it gets steps 2 and 4 only.
+#
+# Steps 2 and 3 cost a backend call per label and per hand relabelled, and
+# Claude Code drops a hook's whole answer at its timeout (30s), digest and all.
+# So the hook runs them in a process of their own and waits only until
+# config/session-start-budget (default 20s since the hook began). Past it they
+# finish in the background, and the context says where their result lands.
 #
 # The hook's words go back as SessionStart additionalContext, never to the
 # screen, save the offer's one line, which is its systemMessage. --resume prints
@@ -291,6 +299,7 @@ case ${1:-} in
     exit 0 ;;
   --resume) mode=resume; rdir=${2:-$PWD} ;;
   --check)  mode=check;  rdir=${2:-$PWD} ;;
+  --carry)  mode=carry ;;
 esac
 
 TRAILS="$REEVE_HOME_D/state/trails"
@@ -345,6 +354,40 @@ came_after() {
     printf '%s\n' "$k"; break
   done
 }
+
+# Steps 2 and 3, the name and the errands: the slow part, a backend call per
+# workspace label and per hand relabelled, so the hook runs it as its own
+# process (--carry) under a time budget. Its two results, the Name line then
+# the Errands lines, land in <out> at once when it finishes, never partly.
+if [ "$mode" = carry ]; then
+  old=${2:-} name=${3:-} same=${4:-} out=${5:-}
+  sid=$(reeve_session)
+  [ -n "$sid" ] && [ -n "$name" ] && [ -n "$out" ] || exit 1
+  # 2. The name.
+  if [ "$(session_name "$sid")" = "$name" ]; then
+    name_line="Name: $name, already this session's."
+  elif nout=$("$BIN/reeve-name" claim "$name" 2>&1); then
+    name_line="Name: $name, claimed (reeve-name claim $name)."
+  else
+    log "reeve-name claim $name refused: $(printf '%s' "$nout" | tail -n 1)"
+    name_line="Name: claiming $name REFUSED, tell the liege: $(printf '%s' "$nout" | tail -n 1)"
+  fi
+  # 3. The errands.
+  # Never after a refused claim: --mine would name this session from the pool,
+  # which is the liege's call.
+  adopt_lines=''
+  if [ "$same" = no ] && [ "$(session_name "$sid")" = "$name" ]; then
+    if aout=$("$BIN/reeve-adopt" --mine 2>&1); then
+      adopt_lines=$(printf '%s\n' "$aout" | grep . | grep -v 'now watches it and is the one' | sed 's/^ */  /')
+    else
+      log "reeve-adopt --mine failed: $(printf '%s' "$aout" | tail -n 1)"
+      adopt_lines="  reeve-adopt --mine failed: $(printf '%s' "$aout" | tail -n 1)"
+    fi
+  fi
+  { printf '%s\n' "$name_line"; [ -z "$adopt_lines" ] || printf '%s\n' "$adopt_lines"; } > "$out.$$" 2>/dev/null \
+    && mv -f "$out.$$" "$out" 2>/dev/null || { rm -f "$out.$$"; log "could not write $out"; }
+  exit 0
+fi
 
 if [ "$mode" = hook ]; then
   [ -z "${REEVE_HAND:-}" ] || exit 0
@@ -551,27 +594,21 @@ if [ "$same" = no ]; then
   printf '%s\n' "$transcripts" | grep . > "$d/resumed-from" 2>/dev/null || :
 fi
 
-# 2. The name.
-if [ "$(session_name "$sid")" = "$name" ]; then
-  name_line="Name: $name, already this session's."
-elif nout=$("$BIN/reeve-name" claim "$name" 2>&1); then
-  name_line="Name: $name, claimed (reeve-name claim $name)."
+# 2 and 3, the name and the errands (--carry above). The hook must answer
+# inside its own timeout, or Claude Code throws everything it says away, the
+# digest included, with the trail already taken: a /clear came back knowing
+# nothing that way, its claim and adoption still unfinished behind a 30s
+# timeout. So the hook starts them in a session of their own, which outlives
+# the hook if it must, and waits for them only until config/session-start-budget
+# (default 20s, counted from the hook's start) has gone. --resume, run by the
+# reeve itself, has no such timeout and simply waits.
+carry="$d/carry"
+rm -f "$carry" 2>/dev/null
+if [ "$mode" = hook ]; then
+  python3 -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' \
+    "$BIN/reeve-session-start" --carry "$old" "$name" "$same" "$carry" </dev/null >/dev/null 2>&1 &
 else
-  log "reeve-name claim $name refused: $(printf '%s' "$nout" | tail -n 1)"
-  name_line="Name: claiming $name REFUSED, tell the liege: $(printf '%s' "$nout" | tail -n 1)"
-fi
-
-# 3. The errands.
-# Never after a refused claim: --mine would name this session from the pool,
-# which is the liege's call.
-adopt_lines=''
-if [ "$same" = no ] && [ "$(session_name "$sid")" = "$name" ]; then
-  if aout=$("$BIN/reeve-adopt" --mine 2>&1); then
-    adopt_lines=$(printf '%s\n' "$aout" | grep . | grep -v 'now watches it and is the one' | sed 's/^ */  /')
-  else
-    log "reeve-adopt --mine failed: $(printf '%s' "$aout" | tail -n 1)"
-    adopt_lines="  reeve-adopt --mine failed: $(printf '%s' "$aout" | tail -n 1)"
-  fi
+  "$BIN/reeve-session-start" --carry "$old" "$name" "$same" "$carry" </dev/null >/dev/null 2>&1
 fi
 
 # 4. The watch, by its own marker: the old session's, or this one's once that
@@ -610,13 +647,37 @@ if [ -n "$h" ] && m=$(file_mtime "$h") && [ "$m" -ge "$since" ]; then
   handoff_line="Handoff: $h was written in that span or since. Read it."
 fi
 
+# 2 and 3: what they said, or, past the budget, where they will say it.
+if [ "$mode" = hook ]; then
+  budget=$(num "$(config_get session-start-budget 20)" 20)
+  while [ ! -f "$carry" ] && [ "$SECONDS" -lt "$budget" ]; do sleep 0.2; done
+fi
+late=no adopt_lines=''
+if [ -f "$carry" ]; then
+  name_line=$(sed -n 1p "$carry")
+  adopt_lines=$(sed 1d "$carry")
+elif [ "$mode" = hook ]; then
+  late=yes
+  log "the name claim and reeve-adopt --mine outran the ${budget}s budget, still finishing in the background"
+  name_line="Name and errands: reeve-name claim $name, then reeve-adopt --mine, were still running when this hook's ${budget}s budget ran out, and finish in the background. Their result lands in $carry: read it before saying anything about your name or errands. If it is still absent a minute from now, run reeve-name claim $name, then reeve-adopt --mine, yourself."
+else
+  late=failed
+  log "the name claim and reeve-adopt --mine left no result"
+  name_line="Name and errands: reeve-name claim $name and reeve-adopt --mine left no result, tell the liege, and see $REEVE_HOME_D/state/session-hooks.log."
+fi
+
 if [ "$mode" = resume ]; then by='reeve-session-start --resume'; else by='The SessionStart hook'; fi
+case $late in
+  yes)    steps="$by started session start's name step and reeve-adopt --mine, still finishing: see Name and errands below, and do not run them again while they do." ;;
+  failed) steps="$by ran session start's name step and reeve-adopt --mine, which left no result: see Name and errands below." ;;
+  *)      steps="$by already did session start's name step and reeve-adopt --mine: do not repeat them." ;;
+esac
 if [ "$same" = yes ]; then
   head_line="Reeve resume: this is reeve $name's session $sid, resumed after it ended ($reason, $when)."
 elif [ -n "$f" ]; then
-  head_line="Reeve resume: this session carries on reeve $name's session $old, which ended in this same place ($reason, $when). $by already did session start's name step and reeve-adopt --mine: do not repeat them."
+  head_line="Reeve resume: this session carries on reeve $name's session $old, which ended in this same place ($reason, $when). $steps"
 else
-  head_line="Reeve resume: this session carries on reeve $name's session $old, the last reeve in this pane, last seen $when. It left no trail, so there is no conversation digest: read its handoff if one is named below, else bin/reeve-handoff newest. $by already did session start's name step and reeve-adopt --mine: do not repeat them."
+  head_line="Reeve resume: this session carries on reeve $name's session $old, the last reeve in this pane, last seen $when. It left no trail, so there is no conversation digest: read its handoff if one is named below, else bin/reeve-handoff newest. $steps"
 fi
 
 ctx=$(
@@ -638,5 +699,5 @@ else
   python3 -c 'import json, sys; print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": sys.argv[1]}}))' "$ctx" \
     || log 'could not write the context'
 fi
-log "resumed from $old ($source), $(printf '%s\n' "$digest" | grep -c '^\[liege\]') liege message(s) in the digest"
+log "resumed from $old ($source), $(printf '%s\n' "$digest" | grep -c '^\[liege\]') liege message(s) in the digest$([ "$late" = yes ] && printf ', name and errands still finishing')"
 exit 0

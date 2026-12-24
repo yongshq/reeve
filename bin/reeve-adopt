@@ -51,7 +51,11 @@ if [ "$minef" = yes ]; then
   me=$(reeve_name)
   [ -n "$me" ] || die "this reeve has no name, so no orphan can be told to be its own. run reeve-name first"
   took=0 left=0
-  for f in "$REEVE_HOME_D"/state/*.meta; do
+  # The errands not torn down, by one grep: a home holds every errand ever
+  # sent, mostly torn down, and a few calls per record across all of them cost
+  # the SessionStart hook its timeout. The check below still decides.
+  live=$(grep -L '^tornDown=.' "$REEVE_HOME_D"/state/*.meta 2>/dev/null)
+  while IFS= read -r f; do
     [ -f "$f" ] || continue
     i=$(basename "$f" .meta)
     [ -z "$(meta_get "$i" tornDown '')" ] || continue
@@ -60,12 +64,14 @@ if [ "$minef" = yes ]; then
     [ "$(session_state "$own")" = dead ] || session_replaced "$own" || continue
     rn=$(meta_get "$i" reeve '')
     if [ "$rn" = "$me" ]; then
-      "$BIN/reeve-adopt" "$i" && took=$((took + 1))
+      "$BIN/reeve-adopt" "$i" </dev/null && took=$((took + 1))
     else
       info "left for the liege: $i, reeve ${rn:-unnamed}, owner $own"
       left=$((left + 1))
     fi
-  done
+  done <<LIVE_EOF
+$live
+LIVE_EOF
   info "adopted $took orphan(s) of $me's, left $left for the liege"
   exit 0
 fi

@@ -427,6 +427,44 @@ C=$(ctx_of "$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" 2>
 ck_has '3 a transcript path with [ ]: read as written' "$C" 'LITERAL-PATH'
 ck_not '3 ... not globbed' "$C" 'GLOBBED-PATH'
 
+# A /clear whose name claim and adoption outrun the hook's budget, a backend
+# call per hand relabelled: Claude Code drops a hook's whole answer at its
+# timeout, which once cost a /clear its digest, name and errands together. The
+# hook answers inside the budget, digest and all, and they finish behind it.
+sed 's/_stub_/_slow_/' "$STUB/backends/stub.sh" > "$STUB/backends/slow.sh"
+printf 'reeve_backend_slow_relabel() { sleep 3; return 1; }\n' >> "$STUB/backends/slow.sh"
+slow_errand() {
+  printf 'office=scout\nbackend=slow\ntarget=slow:1\ndispatched=2026-10-07T10:00:00\nsession=old-sid\nreeve=Aldric\n' \
+    > "$REEVE_HOME/state/e1.meta"
+}
+setup3 home3slow
+slow_errand
+printf '1\n' > "$REEVE_HOME/config/session-start-budget"
+t0=$(date +%s)
+OUT=$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" 2>"$SCRATCH/err"); RC=$?
+t1=$(date +%s)
+C=$(ctx_of "$OUT")
+ck_eq '3 past the budget: exit 0' "$RC" 0
+if [ $((t1 - t0)) -le 2 ]; then ok "3 past the budget: answered inside it ($((t1 - t0))s)"
+else bad '3 past the budget: answered inside it' "$((t1 - t0))s"; fi
+ck_eq '3 past the budget: nothing on stderr' "$(cat "$SCRATCH/err")" ''
+ck_has '3 past the budget: the digest still there' "$C" '[liege] liege prompt 34: please do thing 34'
+ck_has '3 past the budget: the watch still said' "$C" 'Watch, now: none running'
+ck_has '3 past the budget: says they finish in the background' "$C" 'finish in the background'
+ck_has '3 past the budget: says where their result lands' "$C" "$REEVE_HOME/state/sessions/new-sid/carry"
+ck_not '3 past the budget: never claims they are done' "$C" 'already did'
+ck_has '3 past the budget: logged' "$(cat "$REEVE_HOME/state/session-hooks.log")" 'outran the 1s budget'
+i=0; while [ ! -f "$REEVE_HOME/state/sessions/new-sid/carry" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+ck_eq '3 past the budget: the name claimed behind it' "$(cat "$REEVE_HOME/state/sessions/new-sid/name" 2>/dev/null)" Aldric
+ck_eq '3 past the budget: the errand adopted behind it' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" new-sid
+ck_has '3 past the budget: the result where it said' "$(cat "$REEVE_HOME/state/sessions/new-sid/carry" 2>/dev/null)" "errand 'e1' adopted"
+# Inside the budget the same slow start waits, and says it all.
+setup3 home3slow2
+slow_errand
+C=$(ctx_of "$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" 2>&1)")
+ck_has '3 slow, inside the budget: adoption said' "$C" "errand 'e1' adopted"
+ck_has '3 slow, inside the budget: done, not repeated' "$C" 'already did'
+
 echo '--- 3b. after anything but /clear: an offer ---'
 # ended_ago <seconds>: the trail, and the old session's last heartbeat with it
 ended_ago() {
