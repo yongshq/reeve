@@ -187,16 +187,25 @@ twice:
 | Guard | Catches | Misses |
 |---|---|---|
 | `deny: Bash(pkill:*)`, `Bash(killall:*)` | `a && pkill x`, `(true; pkill x)`, `echo $(pkill x)`, `/usr/bin/pkill x`, `env pkill x`, `true \| pkill x` | `bash -c 'pkill x'`, `sh -c "pkill x"`, and every `kill` form |
-| `PreToolUse` hook on Bash | any command containing `pkill` or `killall`, `kill` with a `-1` argument, `kill` together with `pgrep` | a pattern spelled some other way (`ps \| grep \| xargs kill`): the office text is the guard there |
+| `PreToolUse` hook on Bash | any command containing `pkill` or `killall`; `kill` aimed at `-1` (`kill -9 -1`, `kill -1` alone); `kill` and `pgrep` in one pipeline; `xargs kill` (`ps \| grep \| awk \| xargs kill`, `lsof -ti :3000 \| xargs kill -9`); `kill $(ps ...)`, `kill $(lsof ...)`, `kill $(pidof ...)`, `kill $(fuser ...)`, backticks too; `fuser -k` | a search saved to a file and read back by a later command (`pgrep x > f; kill $(cat f)`), a loop over a search (`for p in $(lsof -t -i:3000); do kill $p; done`), and any other spelling: the office text is the guard there |
 
 Measured against claude 2.1.352 with `claude -p --settings`, a `cal` deny standing in for `pkill`
 so the probe sent no signal; the hook was measured by refusing `echo pkill`. The hook is inline in
 the settings, not a script, because dispatch copies the file verbatim and there is no path it could
 name that holds on every clone. It reads the command field only, so a description or a working
 directory that mentions pkill does not trip it, and it refuses when it cannot check (no `python3`,
-unreadable input) rather than waving the command through. The price is that searching text for the
-word is refused too: the refusal says to write it as `pk[i]ll`. `tests/kill-guard.test.bash` holds
-both guards in every office, in a rendered errand's settings, and the hook's verdicts.
+unreadable input) rather than waving the command through. The price is that a command which merely
+mentions these words is refused too: a commit message (`git commit -m '...'`), a heredoc body, an
+`echo`. The refusal says the way through: write the text to a file with the file tool, never a
+shell heredoc, and pass the file (`git commit -F <file>`). A search can spell the word as a regex
+class (`grep 'pk[i]ll'`), which suits only a pattern, never text that has to read as written.
+
+It reads each pipeline on its own, so `pgrep` in one command and `kill "$p"` in the next
+(`pgrep -f x && kill "$p"`, `kill "$p"; sleep 1; pgrep -P $$`) pass. A `-1` is refused only as a
+target: as the signal before a PID (`kill -1 "$p"`, which is SIGHUP) it passes. `kill $(cat
+"$pidfile")` passes, since a pid file is how a hand keeps a PID it started.
+`tests/kill-guard.test.bash` holds both guards in every office, in a rendered errand's settings,
+and the hook's verdicts.
 
 Only claude reads these files. Every other harness launches on its own autonomy flag with no
 settings file, so there the office text is the only guard.

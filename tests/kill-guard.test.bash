@@ -132,18 +132,31 @@ for c in 'x; pkill -f y' \
          "sleep 2; pkill -HUP -f 'zsh -i' -U \$(id -u) -n 2>/dev/null" \
          'a && pkill x' '(true; pkill x)' 'bash -c "pkill x"' 'sh -c '"'"'killall zsh'"'"'' \
          '/usr/bin/pkill x' 'killall Ghostty' 'kill -9 -1' 'kill -- -1' 'kill -s HUP -1' \
-         'kill -1' 'pgrep -f zsh | xargs kill' 'kill $(pgrep zsh)'; do
+         'kill -1' 'pgrep -f zsh | xargs kill' 'kill $(pgrep zsh)' \
+         "kill '-1'" 'kill -1 -1' 'kill -HUP -1' 'kill	-9	-1' "perl -e 'kill HUP => -1'" \
+         'x=1; kill -1 && echo' 'kill -1 >/dev/null 2>&1' \
+         "ps aux | grep zsh | awk '{print \$2}' | xargs kill" \
+         "ps -ax | grep zsh | awk '{print \$2}' | xargs kill -HUP" \
+         'lsof -ti :3000 | xargs kill -9' 'kill $(lsof -t -i:3000)' 'kill -9 "$(lsof -ti:3000)"' \
+         'kill `lsof -t -i:3000`' 'kill $(ps -o pid= -p 1)' 'kill $(pidof zsh)' 'pidof zsh | xargs kill' \
+         'kill $(fuser 3000/tcp)' 'fuser -k 3000/tcp' 'fuser -km /mnt' 'xargs -n1 kill < pids' \
+         'pgrep zsh 2>&1 | xargs kill' 'pgrep zsh |& xargs kill'; do
   judge "$c"; rc=$?
   eq "3 refuses: $c" "$rc" 2
 done
 judge 'x; pkill -f y'
 has "3 the refusal says why"                    "$ERR" "by name or pattern"
 has "3 and points at the safe form"             "$ERR" 'kill "$p"'
+has "3 and at a file for text that names them"  "$ERR" "git commit -F"
 eq  "3 in one line"                             "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" 1
 
 echo "--- 4. the hook allows signalling what you started ---"
 for c in 'kill "$p"' 'p=$!; kill -HUP "$p"' 'kill -15 "$p"' 'kill -- -"$pgid"' \
-         'kill -HUP -- -"$pgid"' 'git log -1' 'pgrep -f zsh' 'ls; kill "$p"; head -1 f' 'echo ok'; do
+         'kill -HUP -- -"$pgid"' 'git log -1' 'pgrep -f zsh' 'ls; kill "$p"; head -1 f' 'echo ok' \
+         'kill $(cat "$pidfile")' 'kill -1 "$p"' "kill '-1' \"\$p\"" 'kill -1 -- -"$pgid"' \
+         'kill "$p"; sleep 1; pgrep -P $$' 'pgrep -f myserver && kill "$p"' 'pgrep -f x || kill "$p"' \
+         'echo xargs; kill "$p"' 'lsof -ti :3000' 'fuser -v 3000/tcp' 'ps aux | grep zsh' \
+         'git diff main...fix/x'; do
   judge "$c"; rc=$?
   eq "4 allows: $c" "$rc" 0
 done
