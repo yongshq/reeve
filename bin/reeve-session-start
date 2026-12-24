@@ -13,6 +13,9 @@
 #       this session's own start offered that reeve and every guard below still
 #       passes, <kind> trail, pane, or pane-alive for a pane reeve that still
 #       reads alive; else nothing, exit 1. Writes nothing.
+# By bin/reeve-resume-route, on the first prompt that finds carry.owed (below),
+# never by hand:
+#   bin/reeve-session-start --owed    what this session's start still owes it
 # By this script itself, for steps 2 and 3 below, never by hand:
 #   bin/reeve-session-start --carry <old sid> <name> <same> <out>
 # And on its own:
@@ -82,8 +85,26 @@
 #      reeve's reply cut to its Opening, Waiting on you and Next action blocks;
 #      no tool calls or results; oldest first; cut from the oldest end to fit
 #      about 6k tokens
+#   6a. first of all, before the slow steps start, and placed right after the
+#      name: what the last reply before the reset left open, verbatim, its
+#      Opening, My side, Waiting on you and Next action (`Open from the last
+#      session (verbatim):`), from the newest reply of the reeve that has any
+#      of the three, however far back. The digest cuts every reply and keeps a
+#      window, so My side never survived it. A session with no such reply is
+#      told so in one plain line. Kept in the session's record as `open`, and
+#      copied after a blank line into the carry's result.
 # A resume of the very session that ended (`claude --resume`, same id) already
 # holds its conversation, so it gets steps 2 and 4 only.
+#
+# A start that never reached its session is said again. The hook records
+# `carry.owed` in the session's record (`context`) before the slow steps, and
+# keeps what it says beyond the name, errands and watch as `carried-context`.
+# Once it has answered inside OWED_AFTER (25s, well inside Claude Code's 30s),
+# the mark goes, or turns to `carry` while the name and errands still finish.
+# bin/reeve-resume-route then hands the first prompt that finds the mark
+# whatever is owed (--owed): the whole context, with the name, errands and
+# watch as they stand then, or the carry's result once it lands. A later
+# --resume in the same session (already_carried) says it all again too.
 #
 # Steps 2 and 3 cost a backend call per label and per hand relabelled, and
 # Claude Code drops a hook's whole answer at its timeout (30s), digest and all.
@@ -96,9 +117,9 @@
 # screen, save the offer's one line, which is its systemMessage. --resume prints
 # them. Anything that fails is one line in $REEVE_HOME/state/session-hooks.log.
 #
-# Exit: always 0 as a hook. --resume: 0 taken, or already taken by this very
-# session (its /clear, or an earlier --resume: `already resumed: ...`), 1
-# nothing to take here.
+# Exit: always 0 as a hook, and for --owed. --resume: 0 taken, or already
+# taken by this very session (its /clear, or an earlier --resume: `already
+# resumed: ...`, then what that take said), 1 nothing to take here.
 # --check: 0 routable, 1 not, silent.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/reeve-lib.sh"
@@ -244,6 +265,90 @@ def cut(s, n):
     s = s.strip()
     return s if len(s) <= n else s[:n].rstrip() + " [...]"
 
+# --open: what the last reply before the reset left open, verbatim: its
+# Opening, then its My side, Waiting on you and Next action blocks, in the
+# order it wrote them. The digest above cuts every reply and keeps only the
+# last 30 messages of the liege, so My side never survives it, and a long
+# session can push the last Waiting on you out of the span. Prints the epoch
+# of that reply on the first line, then the blocks; nothing at all when no
+# reply of the reeve carries any of the three.
+OPEN = ("my side", "waiting on you", "next action")
+KNOWN = OPEN + ("done this session",)
+
+def known(line):
+    t = title(line)
+    if t is None:
+        return None
+    for k in KNOWN:
+        if t == k or (k == "next action" and t.startswith(k)):
+            return k
+    return None
+
+def open_blocks(reply):
+    lines = reply.strip("\n").split("\n")
+    blocks, i = [], 0
+    while i < len(lines):
+        k = known(lines[i])
+        if k in OPEN:
+            # To the next section of the report shape, never to a project
+            # heading: those come before My side, so a bold line inside a
+            # block is part of it.
+            b, i = [lines[i]], i + 1
+            while i < len(lines) and known(lines[i]) is None:
+                b.append(lines[i]); i += 1
+            while b and not b[-1].strip():
+                b.pop()
+            blocks.append("\n".join(b))
+        else:
+            i += 1
+    return blocks
+
+def last_open(paths):
+    replies = []          # [message id, epoch, text], consecutive parts joined
+    for path in paths:
+        for e in entries(path):
+            try:
+                t = assistant_text(e)
+                if not t.strip():
+                    continue
+                m = e.get("message")
+                mid = m.get("id") if isinstance(m, dict) else None
+                if mid and replies and replies[-1][0] == mid:
+                    replies[-1][2] += "\n" + t
+                else:
+                    replies.append([mid, epoch(e), t])
+            except Exception:
+                continue
+    for _, ts, text in reversed(replies):
+        blocks = open_blocks(text)
+        if not blocks:
+            continue
+        lines = text.strip("\n").split("\n")
+        opening = []
+        for i, l in enumerate(lines):
+            if l.lstrip().startswith("My liege"):
+                opening = paragraph(lines, i)
+                break
+        if not opening:
+            for i, l in enumerate(lines):
+                if l.strip() and title(l) is None:
+                    opening = paragraph(lines, i)
+                    break
+        out = "\n\n".join(["\n".join(opening)] + blocks if opening else blocks)
+        if len(out) > MAX_OPEN:
+            out = out[:MAX_OPEN].rstrip() + "\n[... cut at %d characters]" % MAX_OPEN
+        return ts, out
+    return None, ""
+
+MAX_OPEN = 8000
+
+if sys.argv[1:2] == ["--open"]:
+    ts, out = last_open(sys.argv[2:])
+    if out:
+        print(ts or "")
+        print(out)
+    sys.exit(0)
+
 turns = []
 for path in sys.argv[1:]:
     cur = None
@@ -303,6 +408,7 @@ case ${1:-} in
   --resume) mode=resume; rdir=${2:-$PWD} ;;
   --check)  mode=check;  rdir=${2:-$PWD} ;;
   --carry)  mode=carry ;;
+  --owed)   mode=owed ;;
 esac
 
 TRAILS="$REEVE_HOME_D/state/trails"
@@ -311,6 +417,85 @@ num() { case $1 in ''|*[!0-9]*) printf '%s\n' "$2" ;; *) printf '%s\n' "$1" ;; e
 log() { hook_log session-start "${sid:--}" "$1"; }
 # quit <why>   nothing to take: silent as a hook, said by --resume, rc 1 for --check
 quit() { case $mode in resume) die "$1" ;; check) exit 1 ;; esac; exit 0; }
+
+# open_block <transcript>...   what the last reply before the reset left open,
+# labelled, for the context, the carry's result and --owed alike: verbatim, or
+# one plain line saying it left nothing open in writing.
+open_block() {
+  local o ts at=''
+  if ! o=$(python3 -c "$DIGEST_PY" --open "$@" 2>/dev/null); then
+    log 'reading the open items failed'
+    printf '%s\n' "Open from the last session: its transcript could not be read for them (see $REEVE_HOME_D/state/session-hooks.log), so take them from the conversation below, and say so."
+    return 0
+  fi
+  if [ -z "$o" ]; then
+    printf '%s\n' "Open from the last session: none recorded. No reply of the last session carries a My side, Waiting on you or Next action block, so it left nothing open in writing."
+    return 0
+  fi
+  ts=$(printf '%s\n' "$o" | sed -n 1p)
+  case $ts in ''|*[!0-9]*) ;; *) at=$(date -u -r "$ts" +%H:%MZ 2>/dev/null || date -u -d "@$ts" +%H:%MZ 2>/dev/null) ;; esac
+  printf '%s\n' "Open from the last session (verbatim): the last reply before the reset${at:+, at $at}, its Opening, My side, Waiting on you and Next action. Still open unless something here says it finished. Your first reply restates them as your own: its Waiting on you items in your Waiting on you, its My side in your My side, its Next action as yours."
+  printf -- '---\n%s\n---\n' "$(printf '%s\n' "$o" | sed 1d)"
+}
+
+# owe context|carry|''   what this session's start still owes its first prompt
+# (--owed): `context`, all of it, until the hook has answered in time; `carry`,
+# the result of a carry that outran the hook's budget; '' nothing.
+OWED_AFTER=25
+owe() {
+  local d; d=$(session_dir "$sid")
+  if [ -n "$1" ]; then
+    { printf '%s\n' "$1" > "$d/carry.owed.$$" && mv -f "$d/carry.owed.$$" "$d/carry.owed"; } 2>/dev/null \
+      || { rm -f "$d/carry.owed.$$"; log "could not record carry.owed $1"; }
+  else
+    rm -f "$d/carry.owed" 2>/dev/null
+  fi
+  return 0
+}
+
+# watch_now <old>   step 4, by the watch's own marker: the old session's, or
+# this one's once that watch has followed the successor record.
+watch_now() {
+  if watch_live_for "$1" || watch_live_for "$sid"; then
+    printf '%s\n' "Watch, now: still running. The bin/reeve-sentry started before this session follows it now and its notification arrives here. Do not start a second one."
+  else
+    printf '%s\n' "Watch, now: none running, whatever the conversation below says. If anything is in flight, start bin/reeve-sentry in the background now."
+  fi
+}
+
+# A carry's result (--carry): its Name line, then its Errands lines up to the
+# blank line before the open items.
+carry_name()    { sed -n 1p "$1" 2>/dev/null; }
+carry_errands() { sed -n '2,$p' "$1" 2>/dev/null | sed '/^$/,$d'; }
+
+# compose <head> <name> <errands> <open> <watch> <rest>   the context, the open
+# items right after the name so a cut from the end costs the digest first.
+compose() {
+  [ -z "$1" ] || printf '%s\n' "$1"
+  printf '%s\n' "If the reeve contract (AGENTS.md) is not in your context, run reeve-contract and read it first."
+  printf '%s\n' "$2"
+  [ -z "$4" ] || printf '\n%s\n\n' "$4"
+  [ -z "$3" ] || printf 'Errands:\n%s\n' "$3"
+  printf '%s\n' "$5"
+  [ -z "$6" ] || printf '%s\n' "$6"
+}
+
+# carried_now <old> <name>   the context a take this session already made left
+# in its record (open, carried-context), with the name, errands and watch as
+# they stand now. Nothing when it left none.
+carried_now() {
+  local d nl al=''
+  d=$(session_dir "$sid")
+  [ -f "$d/open" ] || [ -f "$d/carried-context" ] || return 0
+  if [ -f "$d/carry" ]; then
+    nl=$(carry_name "$d/carry"); al=$(carry_errands "$d/carry")
+  elif [ -f "$d/carry.pending" ]; then
+    nl="Name and errands: reeve-name claim $2, then reeve-adopt --mine, are still finishing in the background. Their result lands in $d/carry: read it before saying anything about your name or errands. If it is still absent a minute from now, run reeve-name claim $2, then reeve-adopt --mine, yourself."
+  else
+    nl="Name and errands: reeve-name claim $2 and reeve-adopt --mine left no result, tell the liege, and see $REEVE_HOME_D/state/session-hooks.log."
+  fi
+  compose '' "$nl" "$al" "$(cat "$d/open" 2>/dev/null)" "$(watch_now "$1")" "$(cat "$d/carried-context" 2>/dev/null)"
+}
 
 # pred_here [<sid>]   the pane's last reeve, "<sid> <name>", when it is one to
 # offer: not <sid>, and nobody carried it on yet (no successor record). What
@@ -399,6 +584,12 @@ already_carried() {
     return 1
   fi
   printf 'already resumed: this session is reeve %s%s; %s errand(s) in flight are this session'"'"'s. nothing more to take: start bin/reeve-sentry if no watch runs.\n' "$name" "$line" "$n"
+  # And what that take said, again: its context may never have arrived.
+  if [ -n "$old" ] && rest=$(carried_now "$old" "$name") && [ -n "$rest" ]; then
+    printf '%s\n%s\n' "What that carry over said, as it stands now:" "$rest"
+    owe ''
+  fi
+  return 0
 }
 
 # Steps 2 and 3, the name and the errands: the slow part, a backend call per
@@ -436,8 +627,40 @@ if [ "$mode" = carry ]; then
       adopt_lines="  reeve-adopt --mine failed: $(printf '%s' "$aout" | tail -n 1)"
     fi
   fi
-  { printf '%s\n' "$name_line"; [ -z "$adopt_lines" ] || printf '%s\n' "$adopt_lines"; } > "$out.$$" 2>/dev/null \
+  # Then, after one blank line, what the last reply left open (open_block),
+  # which the hook wrote before it started this: whoever reads the result of
+  # a late carry reads the open items with it.
+  { printf '%s\n' "$name_line"; [ -z "$adopt_lines" ] || printf '%s\n' "$adopt_lines"
+    if [ -s "$(dirname "$out")/open" ]; then printf '\n'; cat "$(dirname "$out")/open"; fi; } > "$out.$$" 2>/dev/null \
     && mv -f "$out.$$" "$out" 2>/dev/null || { rm -f "$out.$$"; log "could not write $out"; }
+  exit 0
+fi
+
+# What this session's start still owes it (owe), said once, for
+# bin/reeve-resume-route on the first prompt that finds it owed: the whole
+# context when the hook never answered in time, else the result of a carry
+# that outran the hook's budget, once it has landed. Silent when nothing is.
+if [ "$mode" = owed ]; then
+  [ -z "${REEVE_HAND:-}" ] || exit 0
+  sid=$(reeve_session)
+  [ -n "$sid" ] || exit 0
+  d=$(session_dir "$sid")
+  what=$(head -n 1 "$d/carry.owed" 2>/dev/null)
+  old=$(sed -n '1s/ .*//p' "$d/carried" 2>/dev/null)
+  [ -n "$old" ] || exit 0
+  name=$(session_name "$sid"); [ -n "$name" ] || name=$(session_name "$old")
+  case $what in
+    context)
+      rest=$(carried_now "$old" "$name")
+      printf '%s\n' "Reeve resume: this session carries on reeve $name's session $old, taken over by its /clear, but what its SessionStart hook said never reached this session: the hook outran Claude Code's timeout for it. Here it is, once. Treat it as the start of this session, and answer the liege's message as reeve $name."
+      [ -n "$rest" ] && printf '%s\n' "$rest"
+      if [ -f "$d/carry" ]; then owe ''; else owe carry; fi ;;
+    carry)
+      [ -f "$d/carry" ] || exit 0
+      printf '%s\n' "Reeve resume: the name claim and reeve-adopt --mine, still finishing when this session started as reeve $name, have finished. Their result, and what the last session left open:"
+      cat "$d/carry"
+      owe '' ;;
+  esac
   exit 0
 fi
 
@@ -657,6 +880,31 @@ if [ "$same" = no ]; then
   printf '%s %s\n' "$old" "$how" > "$d/carried" 2>/dev/null || :
 fi
 
+
+# The transcripts, one argument per line, never split or globbed.
+targs=()
+while IFS= read -r t; do [ -n "$t" ] && targs+=("$t"); done <<TRANSCRIPTS_EOF
+$transcripts
+TRANSCRIPTS_EOF
+
+# 6a. What the last reply left open (open_block), first and before anything
+# slow: it needs only the transcripts, so the hook's answer carries it however
+# late the name and errands are, and the carry below copies it into its own
+# result. Not for a resume of the very session, which holds its conversation.
+rm -f "$d/open" "$d/carried-context" 2>/dev/null
+open_txt=''
+if [ "$same" = no ] && [ -n "$transcripts" ]; then
+  if command -v python3 >/dev/null 2>&1; then
+    open_txt=$(open_block "${targs[@]}")
+    printf '%s\n' "$open_txt" > "$d/open" 2>/dev/null || log "could not write $d/open"
+  else
+    log 'python3 not on PATH, no open items'
+  fi
+  # Until this hook has answered in time, everything it would say is owed to
+  # the first prompt of this session (--owed, from bin/reeve-resume-route).
+  [ "$mode" = hook ] && owe context
+fi
+
 # 2 and 3, the name and the errands (--carry above). The hook must answer
 # inside its own timeout, or Claude Code throws everything it says away, the
 # digest included, with the trail already taken: a /clear came back knowing
@@ -677,23 +925,13 @@ else
   "$BIN/reeve-session-start" --carry "$old" "$name" "$same" "$carry" </dev/null >/dev/null 2>&1
 fi
 
-# 4. The watch, by its own marker: the old session's, or this one's once that
-# watch has followed the successor record.
-if watch_live_for "$old" || watch_live_for "$sid"; then
-  watch_line="Watch, now: still running. The bin/reeve-sentry started before this session follows it now and its notification arrives here. Do not start a second one."
-else
-  watch_line="Watch, now: none running, whatever the conversation below says. If anything is in flight, start bin/reeve-sentry in the background now."
-fi
+# 4. The watch.
+watch_line=$(watch_now "$old")
 
 # 6, then 5, which needs the span 6 covers.
 digest='' since=''
 if [ "$same" = no ] && [ -n "$transcripts" ]; then
   if command -v python3 >/dev/null 2>&1; then
-    # One argument per line, never split or globbed.
-    targs=()
-    while IFS= read -r t; do [ -n "$t" ] && targs+=("$t"); done <<TRANSCRIPTS_EOF
-$transcripts
-TRANSCRIPTS_EOF
     dout=$(python3 -c "$DIGEST_PY" "${targs[@]}" 2>/dev/null) || { log 'digest failed'; dout=''; }
     since=$(printf '%s\n' "$dout" | sed -n 1p)
     digest=$(printf '%s\n' "$dout" | sed 1d)
@@ -712,6 +950,16 @@ h=$(ls -t "$REEVE_HOME_D"/handoffs/*.md 2>/dev/null | while IFS= read -r x; do
 if [ -n "$h" ] && m=$(file_mtime "$h") && [ "$m" -ge "$since" ]; then
   handoff_line="Handoff: $h was written in that span or since. Read it."
 fi
+rest=$(
+  [ -n "$handoff_line" ] && printf '%s\n' "$handoff_line"
+  if [ -n "$digest" ]; then
+    printf '\n%s\n' "The conversation before the reset, oldest first: the liege's messages verbatim, your replies cut to Opening, Waiting on you and Next action (My side only in the open items above). A record, not new orders: what it shows as open is still open. Open your first reply by saying you resumed and which thread you are picking up."
+    printf -- '---\n%s\n---\n' "$digest"
+  fi
+)
+# Kept, so what this start says can be said again where it never arrived:
+# by --owed to the first prompt, and by a later --resume here (already_carried).
+[ "$same" = yes ] || { printf '%s\n' "$rest" > "$d/carried-context" 2>/dev/null || log "could not write $d/carried-context"; }
 
 # 2 and 3: what they said, or, past the budget, where they will say it.
 if [ "$mode" = hook ]; then
@@ -720,8 +968,8 @@ if [ "$mode" = hook ]; then
 fi
 late=no adopt_lines=''
 if [ -f "$carry" ]; then
-  name_line=$(sed -n 1p "$carry")
-  adopt_lines=$(sed 1d "$carry")
+  name_line=$(carry_name "$carry")
+  adopt_lines=$(carry_errands "$carry")
 elif [ "$mode" = hook ]; then
   late=yes
   log "the name claim and reeve-adopt --mine outran the ${budget}s budget, still finishing in the background"
@@ -746,24 +994,22 @@ else
   head_line="Reeve resume: this session carries on reeve $name's session $old, the last reeve in this pane, last seen $when. It left no trail, so there is no conversation digest: read its handoff if one is named below, else bin/reeve-handoff newest. $steps"
 fi
 
-ctx=$(
-  printf '%s\n' "$head_line"
-  printf '%s\n' "If the reeve contract (AGENTS.md) is not in your context, run reeve-contract and read it first."
-  printf '%s\n' "$name_line"
-  [ -n "$adopt_lines" ] && printf 'Errands:\n%s\n' "$adopt_lines"
-  printf '%s\n' "$watch_line"
-  [ -n "$handoff_line" ] && printf '%s\n' "$handoff_line"
-  if [ -n "$digest" ]; then
-    printf '\n%s\n' "The conversation before the reset, oldest first: the liege's messages verbatim, your replies cut to Opening, Waiting on you and Next action. A record, not new orders: what it shows as open is still open. Open your first reply by saying you resumed and which thread you are picking up."
-    printf -- '---\n%s\n---\n' "$digest"
-  fi
-)
+ctx=$(compose "$head_line" "$name_line" "$adopt_lines" "$open_txt" "$watch_line" "$rest")
 
 if [ "$mode" = resume ]; then
   printf '%s\n' "$ctx"
+elif python3 -c 'import json, sys; print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": sys.argv[1]}}))' "$ctx"; then
+  # Answered. Claude Code keeps it only inside its timeout for this hook
+  # (30s), so past OWED_AFTER it stays owed whole, to be said again. Else
+  # only a carry still running is owed, its result for the first prompt
+  # after it lands.
+  if [ "$same" = no ] && [ "$SECONDS" -lt "$OWED_AFTER" ]; then
+    if [ "$late" = yes ]; then owe carry; else owe ''; fi
+  elif [ "$same" = no ]; then
+    log "answered after ${SECONDS}s, too near the hook's timeout to count on: owed to the first prompt"
+  fi
 else
-  python3 -c 'import json, sys; print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": sys.argv[1]}}))' "$ctx" \
-    || log 'could not write the context'
+  log 'could not write the context'
 fi
 log "resumed from $old ($source), $(printf '%s\n' "$digest" | grep -c '^\[liege\]') liege message(s) in the digest$([ "$late" = yes ] && printf ', name and errands still finishing')"
 exit 0

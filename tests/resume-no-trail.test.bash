@@ -9,8 +9,9 @@
 #      and the next session in the pane is offered it and resumes it
 #   3. no trail at all (killed, crashed): the pane's last reeve is offered, and
 #      --resume carries it on, once
-#   4. bin/reeve-resume-route: a bare "resume" points at --resume, anything
-#      else, a hand, a stranger pane, a never-reeve home: nothing, writing nothing
+#   4. bin/reeve-resume-route: a bare "resume", "continue" or "let's continue
+#      <Name>" points at --resume, anything else, a hand, a stranger pane, a
+#      never-reeve home: nothing, writing nothing
 #   5. its registrations
 #   6. the review's probes: a bare "resume" routes only in the session whose
 #      own start offered a reeve, and never past what --resume would take:
@@ -212,7 +213,11 @@ done
 OUT=$(prompt new1 resume | env $H "$ROUTE" 2>&1)
 ck_has '4 routed to this code root' "$OUT" "$ROOT/bin/reeve-session-start --resume $SCRATCH/work"
 ck_has '4 not a generic skill' "$OUT" 'Do not use a generic handoff or resume skill'
-for p in 'resume the build' 'resume?' 'please resume' 'hi'; do
+for p in continue "let's continue Bran" 'Continue, bran!' 'resume Bran' 'carry on' 'pick up bran'; do
+  OUT=$(prompt new1 "$p" | env $H "$ROUTE" 2>&1)
+  ck_has "4 [$p]: routed" "$OUT" 'reeve Bran (session gone-reeve), the last reeve in this pane'
+done
+for p in 'resume the build' 'resume?' 'please resume' 'hi' 'continue Aldric' "let's continue the build" 'continue?'; do
   OUT=$(prompt new1 "$p" | env $H "$ROUTE" 2>&1)
   ck_eq "4 [$p]: nothing" "$OUT" ''
 done

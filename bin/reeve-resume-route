@@ -1,8 +1,22 @@
 #!/usr/bin/env bash
-# A Claude Code UserPromptSubmit hook: when the liege types a bare "resume" in a
-# session whose own start offered it a reeve (`<Name> was here, say resume to
-# pick up`), say so to the session before it picks some generic handoff or
-# resume skill, and name the one command that carries the reeve on.
+# A Claude Code UserPromptSubmit hook, for a reeve carried across /clear or an
+# exit. Two jobs, never blocking the prompt:
+#
+# 1. What a /clear's start still owes this session. When the SessionStart
+#    hook's answer never arrived (it outran Claude Code's timeout) or its name
+#    claim and reeve-adopt --mine were still finishing, bin/reeve-session-start
+#    leaves `carry.owed` in this session's record. The first prompt after that,
+#    whatever it says ("continue", "let's continue Aldric", anything), gets it
+#    here, once: the same context, open items and digest, else the finished
+#    carry's result (`reeve-session-start --owed`). Never "nothing to resume"
+#    to a session that already is the reeve.
+#
+# 2. An offer. When the liege asks to resume ("resume", "continue", "let's
+#    continue <Name>", "carry on", "pick up", any case, trailing . or !) in a
+#    session whose own start offered it a reeve (`<Name> was here, say resume
+#    to pick up`), say so to the session before it picks some generic handoff
+#    or resume skill, and name the one command that carries the reeve on. A
+#    name in the prompt must be the offered reeve's.
 #
 # Usage, from hooks/hooks.json (the plugin) and .claude/settings.json (a session
 # started inside the clone), never by hand:
@@ -18,15 +32,15 @@
 # reeve that still reads alive is routed too: --resume itself refuses it until
 # its old session is gone, and says so.
 #
-# Cheap for every other prompt: a hand (REEVE_HAND), or a prompt that never
-# says "resume" anywhere in its input, exits before the household library is
-# loaded. Then a prompt that is not exactly "resume" (any case, trailing . or !
-# allowed), or a session with no offer on record, exits having read one file
-# name. No python. Only a session with an offer on record that types a bare
-# "resume" runs --check, which may ask the backend once (pane_vacant, through
+# Cheap for every other prompt: a hand (REEVE_HAND) exits first; then one file
+# test for carry.owed, by the session id read with no process started; then a
+# prompt that never says resume, continue, carry on or pick up exits before the
+# household library is loaded. A prompt that is not one of the phrases above,
+# or a session with no offer on record, exits having read one file name. No
+# python. Only a session with an offer on record that asks to resume runs
+# --check, which may ask the backend once (pane_vacant, through
 # name_live_elsewhere) when the reeve's name is held on another pane. Prints
-# the routing note on stdout, which Claude Code adds to the turn's context;
-# never blocks the prompt.
+# the routing note on stdout, which Claude Code adds to the turn's context.
 #
 # Exit: always 0.
 
@@ -35,11 +49,37 @@ case ${1:-} in -h|--help) . "$BIN/reeve-lib.sh"; print_help "$0"; exit 0 ;; esac
 
 [ -z "${REEVE_HAND:-}" ] || exit 0
 input=$(cat) || exit 0
-case $input in *[Rr][Ee][Ss][Uu][Mm][Ee]*) ;; *) exit 0 ;; esac
+
+# 1. Owed: by a file test alone. The id is checked again by reeve_session.
+if [[ $input =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9._-]+)\" ]] \
+    && [ -f "${REEVE_HOME:-$HOME/.reeve}/state/sessions/${BASH_REMATCH[1]}/carry.owed" ]; then
+  . "$BIN/reeve-lib.sh"
+  sid=$(hook_session "$input")
+  [ -n "$sid" ] || exit 0
+  REEVE_SESSION=$sid "$BIN/reeve-session-start" --owed 2>/dev/null
+  exit 0
+fi
+
+# 2. An offer.
+case $input in
+  *[Rr][Ee][Ss][Uu][Mm][Ee]*|*[Cc][Oo][Nn][Tt][Ii][Nn][Uu][Ee]*|*[Cc][Aa][Rr][Rr][Yy]\ [Oo][Nn]*|*[Pp][Ii][Cc][Kk]\ [Uu][Pp]*) ;;
+  *) exit 0 ;;
+esac
 
 . "$BIN/reeve-lib.sh"
-p=$(hook_field "$input" prompt | tr '[:upper:]' '[:lower:]' | tr -d '[:space:].!')
-[ "$p" = resume ] || exit 0
+# Lower case, without apostrophes, full stops and exclamation marks, a comma
+# a space, spaces squeezed: "Let's continue, Aldric!" reads "lets continue
+# aldric". Anything else, a question mark say, leaves it no phrase.
+p=$(hook_field "$input" prompt | tr '[:upper:]' '[:lower:]' | tr -d "'.!" | sed 's/[,[:space:]]\{1,\}/ /g; s/^ //; s/ $//')
+p=${p#lets }
+case $p in
+  resume|continue|"carry on"|"pick up") said='' ;;
+  "resume "*|"continue "*) said=${p#* } ;;
+  "carry on "*|"pick up "*) said=${p#* * } ;;
+  *) exit 0 ;;
+esac
+# One word at most after the phrase, the reeve's name.
+case $said in *' '*) exit 0 ;; esac
 sid=$(hook_session "$input")
 [ -n "$sid" ] || exit 0
 [ -f "$(session_dir "$sid")/offer" ] || exit 0
@@ -48,6 +88,10 @@ cwd=$(hook_field "$input" cwd); [ -n "$cwd" ] || cwd=$PWD
 r=$(REEVE_SESSION=$sid "$BIN/reeve-session-start" --check "$cwd") || exit 0
 old=${r%% *} rest=${r#* }; name=${rest%% *} kind=${rest#* }
 [ -n "$old" ] && [ "$old" != "$sid" ] && valid_reeve_name "$name" || exit 0
+# "continue Aldric" asks for Aldric, and only Aldric.
+if [ -n "$said" ] && [ "$said" != "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" ]; then
+  exit 0
+fi
 caveat=''
 case $kind in
   trail) where='session to end in this place' ;;

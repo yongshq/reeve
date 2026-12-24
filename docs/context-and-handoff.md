@@ -150,21 +150,38 @@ reeve's household records do not mix with the liege's own.
 
 On the claude harness a handoff is not needed to come back in the same pane. After `/clear` the
 hook carries the reeve on by itself: name claimed, `reeve-adopt --mine` run, the watch and the recent
-conversation in its context. The claim and the adopt run in a process of their own, and the hook
+conversation in its context. Ahead of the conversation, right after the name, comes what the last
+reply before the reset left open, verbatim: its Opening, My side, Waiting on you and Next action,
+from the newest reply of the reeve that has any of them, however far back (`Open from the last
+session (verbatim):`). The conversation digest cuts every reply and keeps a window, so it never
+carried My side, and a long session could push the last Waiting on you out of it. With no such
+reply, the context says so in one line. The new reeve restates them as its own in its first reply.
+The claim and the adopt run in a process of their own, and the hook
 waits for them only until `config/session-start-budget` (default 20s), inside Claude Code's 30s hook
 timeout. Past it they may still be finishing: the context says so and names where their result
-lands, `state/sessions/<sid>/carry`, and `bin/reeve-sentry` waits for it before it watches (up to
+lands, `state/sessions/<sid>/carry` (the open items follow its name and errands lines, after a
+blank line), and `bin/reeve-sentry` waits for it before it watches (up to
 the same budget, then watches regardless and says so on stderr), so a first watch never reads
 `nothing in flight` over errands about to become its own. That wait is once per session, not per
 watch: giving up is recorded in `carry.waited` beside it, so the watches after it neither wait nor
 say so again while that same carry stands. `reeve-session-start --resume` in a session that has
 already carried the reeve on (its own `/clear`, or an earlier `--resume`) finds no trail left,
 because it took it, and says `already resumed: this session is reeve <Name>, ...` with the errands
-in flight that are its own, never `nothing to resume`.
+in flight that are its own, never `nothing to resume`, then says again what that carry said: the
+open items, the digest, and the name, errands and watch as they stand now.
+
+A start whose context never arrived is said again. The hook leaves `carry.owed` in the session's
+record before anything slow, and keeps what it says beyond the name, errands and watch as
+`carried-context` (the open items as `open`). Answered inside 25s, well inside Claude Code's 30s,
+the mark goes, or turns to `carry` while the claim and the adopt still finish. The UserPromptSubmit
+hook (`bin/reeve-resume-route`) checks for the mark on every prompt, by one file test, and the
+first prompt that finds it, whatever it says, gets what is owed (`reeve-session-start --owed`),
+once: the whole context, or the carry's result once it has landed.
 
 After an exit, the session that comes
 straight after a reeve there is offered it (`<Name> was here, say resume to pick up`), and a bare
-`resume` in that session is routed to `reeve-session-start --resume`. A reeve killed or crashed
+`resume` or `continue` in that session (`let's continue <Name>` too, the name the offered one's) is
+routed to `reeve-session-start --resume`. A reeve killed or crashed
 leaves no trail, so its pane's record stands in for one. Inside `config/session-stale` of its last
 heartbeat, a session reopened in that pane cannot tell the reeve's crash restart from a claude
 nested inside the live reeve. The crash restart is favoured: it is offered and routed, the offer

@@ -10,6 +10,10 @@
 #   3. session-start: nothing for a hand, a stranger, a stale trail or a
 #      resume of another session; for the next session the successor, the
 #      name, the errands, the watch, the handoff and the digest; one copy wins
+#   3e. what the last reply left open (My side, Waiting on you, Next action)
+#      carried verbatim however far back it was, on the fast and the slow
+#      path, in the carry's result, and to the first prompt ("let's continue
+#      Aldric") when the hook's answer was lost; said plainly when none
 #   3b. after anything but /clear an offer only, until --resume takes it
 #   3c. a session seen again, by a resume elsewhere or its heartbeat, is never
 #      taken over: its trail goes, and nobody takes its name or errands
@@ -251,6 +255,31 @@ printf '%s' "$in" | "$END" & printf '%s' "$in" | "$END" & wait
 ck_eq '2 two copies: one trail' "$(trails)" 1
 
 echo '--- 3. session-start ---'
+ROUTE="$ROOT/bin/reeve-resume-route"
+# prompt <sid> <text>: a UserPromptSubmit hook input
+prompt() {
+  python3 -c '
+import json, sys
+print(json.dumps({"session_id": sys.argv[1], "prompt": sys.argv[2], "cwd": sys.argv[3],
+                  "hook_event_name": "UserPromptSubmit", "transcript_path": "/x.jsonl"}))' \
+    "$1" "$2" "${3:-$SCRATCH/work}" 2>/dev/null
+}
+# What the t1 fixture's last reply in the report shape left open, verbatim:
+# reply 34, the plain reply after it carrying none of the blocks.
+OPEN34='---
+My liege, opening 34.
+
+**My side**
+- MYSIDE-34
+
+**Waiting on you**
+
+Lantern:
+
+1. WAIT-ITEM-34?
+
+**Next action.** Yours: NEXT-34.
+---'
 # A new session after /clear, outside herdr: errands of the old session, one
 # under another reeve's name, a handoff written since.
 setup3() {
@@ -304,6 +333,19 @@ ck_has '3 no watch: start one' "$C" 'Watch, now: none running, whatever the conv
 ck_has '3 handoff pointed at' "$C" 'reeve-2026-10-07-1200.md was written'
 ck_has '3 the digest' "$C" '[liege] liege prompt 34: please do thing 34'
 ck_has '3 the contract pointer' "$C" 'reeve-contract'
+ck_has '3 open items: labelled' "$C" 'Open from the last session (verbatim): the last reply before the reset, at 10:01Z'
+ck_has '3 open items: the last reply, verbatim' "$C" "$OPEN34"
+ck_has '3 open items: to be restated' "$C" 'Your first reply restates them as your own'
+ck_not '3 open items: the digest alone never carried My side' "$("$START" --digest "$SCRATCH/t1.jsonl")" 'MYSIDE-34'
+ck_eq '3 open items: right after the name, before the errands' \
+  "$(printf '%s\n' "$C" | grep -e '^Name: ' -e '^Open from' -e '^Errands:' | cut -d' ' -f1 | tr '\n' ' ')" 'Name: Open Errands: '
+OB=$(printf '%s\n' "$C" | awk '/^Open from/ { f = 1 } f { print } f && /^---$/ { if (++n == 2) exit }')
+ck_not '3 open items: no Done block' "$OB" 'DONE-ITEM-34'
+ck_not '3 open items: no project group' "$OB" 'GROUP-ITEM-34'
+ck_eq '3 open items: kept in the record' "$(sed -n '2,$p' "$REEVE_HOME/state/sessions/new-sid/open" 2>/dev/null)" "$OPEN34"
+ck_eq '3 answered in time: nothing owed' "$(ls "$REEVE_HOME/state/sessions/new-sid/carry.owed" 2>/dev/null)" ''
+OUT=$(prompt new-sid "let's continue Aldric" | "$ROUTE" 2>&1)
+ck_eq '3 answered in time: the first prompt gets nothing more' "$OUT" ''
 ck_eq '3 the chain for the next trail' "$(cat "$REEVE_HOME/state/sessions/new-sid/resumed-from")" "$SCRATCH/t1.jsonl"
 ck_has '3 logged' "$(cat "$REEVE_HOME/state/session-hooks.log")" 'session-start new-sid resumed from old-sid (clear), 30 liege message(s)'
 OUT=$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" 2>&1)
@@ -316,6 +358,9 @@ ck_eq '3 --resume after its own /clear: exit 0' "$RC" 0
 ck_has '3 --resume after its own /clear: already resumed' "$OUT" "already resumed: this session is reeve Aldric, carried over from session old-sid by the /clear at"
 ck_has '3 --resume after its own /clear: its errands counted' "$OUT" '; 1 errand(s) in flight are this session'"'"'s'
 ck_not '3 --resume after its own /clear: never nothing to resume' "$OUT" 'nothing to resume'
+ck_has '3 --resume after its own /clear: the open items again' "$OUT" "$OPEN34"
+ck_has '3 --resume after its own /clear: the digest again' "$OUT" '[liege] liege prompt 34: please do thing 34'
+ck_has '3 --resume after its own /clear: the name as it stands' "$OUT" 'Name: Aldric, claimed'
 ck_eq '3 --resume after its own /clear: nothing taken or moved' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta"):$(cat "$REEVE_HOME/state/sessions/old-sid/successor")" new-sid:new-sid
 # A finished errand is not in flight.
 printf 'working: started\ndone: finished\n' > "$REEVE_HOME/errands/e1/status"
@@ -486,12 +531,23 @@ ck_has '3 past the budget: the digest still there' "$C" '[liege] liege prompt 34
 ck_has '3 past the budget: the watch still said' "$C" 'Watch, now: none running'
 ck_has '3 past the budget: says they finish in the background' "$C" 'finish in the background'
 ck_has '3 past the budget: says where their result lands' "$C" "$REEVE_HOME/state/sessions/new-sid/carry"
+ck_has '3 past the budget: the open items still there' "$C" "$OPEN34"
+ck_eq '3 past the budget: the carry owed to the first prompt' "$(cat "$REEVE_HOME/state/sessions/new-sid/carry.owed" 2>/dev/null)" carry
+OUT=$(prompt new-sid continue | "$ROUTE" 2>&1)
+ck_eq '3 past the budget: a prompt before the carry lands gets nothing yet' "$OUT" ''
 ck_not '3 past the budget: never claims they are done' "$C" 'already did'
 ck_has '3 past the budget: logged' "$(cat "$REEVE_HOME/state/session-hooks.log")" 'outran the 1s budget'
 i=0; while [ ! -f "$REEVE_HOME/state/sessions/new-sid/carry" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
 ck_eq '3 past the budget: the name claimed behind it' "$(cat "$REEVE_HOME/state/sessions/new-sid/name" 2>/dev/null)" Aldric
 ck_eq '3 past the budget: the errand adopted behind it' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" new-sid
 ck_has '3 past the budget: the result where it said' "$(cat "$REEVE_HOME/state/sessions/new-sid/carry" 2>/dev/null)" "errand 'e1' adopted"
+ck_has '3 past the budget: the open items in the result too' "$(cat "$REEVE_HOME/state/sessions/new-sid/carry" 2>/dev/null)" "$OPEN34"
+OUT=$(prompt new-sid "let's continue Aldric" | "$ROUTE" 2>&1)
+ck_has '3 past the budget: the first prompt after gets the result' "$OUT" "errand 'e1' adopted"
+ck_has '3 past the budget: ... with the open items' "$OUT" "$OPEN34"
+ck_eq '3 past the budget: ... once' "$(ls "$REEVE_HOME/state/sessions/new-sid/carry.owed" 2>/dev/null)" ''
+OUT=$(prompt new-sid "let's continue Aldric" | "$ROUTE" 2>&1)
+ck_eq '3 past the budget: the next prompt gets nothing' "$OUT" ''
 # Inside the budget the same slow start waits, and says it all.
 setup3 home3slow2
 slow_errand
@@ -567,6 +623,161 @@ else bad '3 a new carry: waited on afresh' "$((t1 - t0))s"; fi
 ck_has '3 a new carry: says so' "$(cat "$SCRATCH/err")" 'still running after 2s'
 kill "$hung" "$hung2" 2>/dev/null; wait "$hung" "$hung2" 2>/dev/null
 
+echo '--- 3e. what the last session left open survives the carry ---'
+# far <file> <later>: a reply in the report shape, its My side holding a bold
+# line, then <later> turns of the liege answered by replies with none of the
+# blocks, each long enough that the digest's window loses the shaped one.
+far() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+path, n = sys.argv[1], int(sys.argv[2])
+rows = []
+ts = lambda i: "2021-10-07T%02d:%02d:00Z" % (9 + i // 60, i % 60)
+def user(c, i): return {"type": "user", "timestamp": ts(i), "message": {"role": "user", "content": c}}
+def asst(t, i, mid): return {"type": "assistant", "timestamp": ts(i), "message": {"id": mid, "role": "assistant", "content": [{"type": "text", "text": t}]}}
+rows.append(user("set things going", 0))
+# One reply, two parts of one message: joined, never read as two replies.
+rows.append(asst("My liege, FAR-OPENING.\n\n**Done this session**\n- FAR-DONE\n\n**Herald**\n1. FAR-GROUP\n\n**My side**\n- FAR-MYSIDE land the sidebar once its review is clean.\n**Bold inside My side** stays in it.", 0, "m0"))
+rows.append(asst("**Waiting on you**\n\nSkills:\n\n1. FAR-WAIT push the skills repo?\n\n**Next action.** Yours: FAR-NEXT.", 0, "m0"))
+for k in range(1, n + 1):
+    rows.append(user("later prompt %02d " % k + "y" * 1500, k))
+    rows.append(asst("Plain answer %02d with nothing open." % k, k, "m%d" % k))
+with open(path, "w") as f:
+    for r in rows: f.write(json.dumps(r) + "\n")
+PY
+}
+OPENFAR='---
+My liege, FAR-OPENING.
+
+**My side**
+- FAR-MYSIDE land the sidebar once its review is clean.
+**Bold inside My side** stays in it.
+
+**Waiting on you**
+
+Skills:
+
+1. FAR-WAIT push the skills repo?
+
+**Next action.** Yours: FAR-NEXT.
+---'
+far "$SCRATCH/tfar.jsonl" 40
+ck_not '3e far back: outside the digest window' "$("$START" --digest "$SCRATCH/tfar.jsonl")" 'FAR-'
+fresh_home home3e1
+reeve old-sid Aldric
+hook SessionEnd old-sid "$SCRATCH/tfar.jsonl" clear | "$END"
+C=$(ctx_of "$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" 2>&1)")
+ck_has '3e far back: still carried, verbatim, both parts of the reply' "$C" "$OPENFAR"
+ck_not '3e far back: not its Done block' "$C" 'FAR-DONE'
+ck_not '3e far back: not its project group' "$C" 'FAR-GROUP'
+ck_has '3e far back: the digest still there' "$C" '[liege] later prompt 40'
+# The chain of transcripts: the newest shaped reply wins, from whichever.
+fresh_home home3e2
+reeve old-sid Aldric
+printf '%s\n%s\n' "$SCRATCH/tfar.jsonl" "$SCRATCH/t1.jsonl" > "$REEVE_HOME/state/sessions/old-sid/resumed-from"
+hook SessionEnd old-sid "$SCRATCH/plain.jsonl" clear | "$END"
+python3 - "$SCRATCH/plain.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1], "w") as f:
+    f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "hello"}}) + "\n")
+    f.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Hi, nothing open."}]}}) + "\n")
+PY
+C=$(ctx_of "$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" 2>&1)")
+ck_has '3e a chain: the newest shaped reply, from an earlier transcript' "$C" "$OPEN34"
+ck_not '3e a chain: not an older one' "$C" 'FAR-MYSIDE'
+# No reply with any of the blocks: said plainly.
+fresh_home home3e3
+reeve old-sid Aldric
+hook SessionEnd old-sid "$SCRATCH/plain.jsonl" clear | "$END"
+C=$(ctx_of "$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" 2>&1)")
+ck_has '3e no blocks anywhere: said plainly' "$C" 'Open from the last session: none recorded. No reply of the last session carries a My side, Waiting on you or Next action block'
+ck_not '3e no blocks anywhere: nothing claimed verbatim' "$C" '(verbatim)'
+
+# The liege's own sequence, with the hook's answer lost: the hook killed past
+# Claude Code's timeout, after it kept what it would have said, its name and
+# errands still finishing. The first prompt, "let's continue Aldric", gets it
+# all, never nothing to resume; the carry's result follows on the next prompt
+# after it lands; then nothing more.
+setup3 home3e4
+slow_errand
+printf '15\n' > "$REEVE_HOME/config/session-start-budget"
+hook SessionStart new-sid "$SCRATCH/new.jsonl" clear > "$SCRATCH/in4"
+"$START" < "$SCRATCH/in4" > "$SCRATCH/out4" 2>&1 &
+hp=$!
+i=0; while [ ! -f "$REEVE_HOME/state/sessions/new-sid/carried-context" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+kill "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
+ck_eq '3e lost: owed whole' "$(cat "$REEVE_HOME/state/sessions/new-sid/carry.owed" 2>/dev/null)" context
+OUT=$(prompt new-sid "let's continue Aldric" | "$ROUTE" 2>&1)
+ck_has '3e lost: the first prompt is told it is the same reeve' "$OUT" "this session carries on reeve Aldric's session old-sid, taken over by its /clear"
+ck_has '3e lost: ... why it is said now' "$OUT" 'never reached this session'
+ck_has '3e lost: ... the open items' "$OUT" "$OPEN34"
+ck_has '3e lost: ... the digest' "$OUT" '[liege] liege prompt 34: please do thing 34'
+ck_has '3e lost: ... the watch, as it stands' "$OUT" 'Watch, now: none running'
+ck_has '3e lost: ... the name and errands still finishing' "$OUT" 'are still finishing in the background'
+ck_not '3e lost: ... never nothing to resume' "$OUT" 'nothing to resume'
+ck_eq '3e lost: the carry still owed' "$(cat "$REEVE_HOME/state/sessions/new-sid/carry.owed" 2>/dev/null)" carry
+i=0; while [ ! -f "$REEVE_HOME/state/sessions/new-sid/carry" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+OUT=$(prompt new-sid 'and the errands?' | "$ROUTE" 2>&1)
+ck_has '3e lost: the next prompt gets the carry' "$OUT" "errand 'e1' adopted"
+OUT=$(prompt new-sid continue | "$ROUTE" 2>&1)
+ck_eq '3e lost: then nothing' "$OUT" ''
+# "resume" here, by the reeve: already resumed, and it all again.
+OUT=$(cd "$SCRATCH/work" && REEVE_SESSION=new-sid "$START" --resume 2>&1); RC=$?
+ck_eq '3e lost, then --resume: exit 0' "$RC" 0
+ck_has '3e lost, then --resume: already resumed' "$OUT" 'already resumed: this session is reeve Aldric'
+ck_has '3e lost, then --resume: the open items' "$OUT" "$OPEN34"
+ck_has '3e lost, then --resume: the adoption' "$OUT" "errand 'e1' adopted"
+# Owed is checked before anything else, and only for its own session.
+OUT=$(prompt stranger-sid continue | "$ROUTE" 2>&1)
+ck_eq '3e another session: nothing' "$OUT" ''
+printf 'context\n' > "$REEVE_HOME/state/sessions/new-sid/carry.owed"
+OUT=$(prompt new-sid hi | REEVE_HAND=x "$ROUTE" 2>&1)
+ck_eq '3e a hand: nothing' "$OUT" ''
+
+# Today's shape (2026-12-24): some 530 records, 14 finished errands of the old
+# session and 3 in flight, each a slow relabel, and a transcript of 5MB. The
+# hook answers inside its budget with the digest and the open items, and every
+# one of the 17 is adopted behind it.
+fresh_home home3e5
+reeve old-sid Aldric
+sed 's/_stub_/_slow1_/' "$STUB/backends/stub.sh" > "$STUB/backends/slow1.sh"
+printf 'reeve_backend_slow1_relabel() { sleep 1; return 1; }\n' >> "$STUB/backends/slow1.sh"
+for n in $(seq 1 513); do
+  printf 'office=mason\nbackend=slow1\ntarget=slow1:%s\nsession=gone-%s\nreeve=Aldric\ntornDown=2026-12-01T00:00:00Z\n' "$n" "$n" > "$REEVE_HOME/state/old$n.meta"
+done
+for n in $(seq 1 14); do
+  printf 'office=mason\nbackend=slow1\ntarget=slow1:f%s\nsession=old-sid\nreeve=Aldric\n' "$n" > "$REEVE_HOME/state/fin$n.meta"
+  mkdir -p "$REEVE_HOME/errands/fin$n"; printf 'working: a\ndone: b\n' > "$REEVE_HOME/errands/fin$n/status"
+done
+for n in 1 2 3; do
+  printf 'office=warden\nbackend=slow1\ntarget=slow1:l%s\nsession=old-sid\nreeve=Aldric\n' "$n" > "$REEVE_HOME/state/live$n.meta"
+  mkdir -p "$REEVE_HOME/errands/live$n"; printf 'working: a\n' > "$REEVE_HOME/errands/live$n/status"
+done
+python3 - "$SCRATCH/t1.jsonl" "$SCRATCH/big.jsonl" <<'PY'
+import json, sys
+pad = json.dumps({"type": "user", "timestamp": "2021-10-07T09:00:00Z", "message": {"role": "user",
+      "content": [{"type": "tool_result", "tool_use_id": "t", "content": "z" * 4000}]}})
+with open(sys.argv[2], "w") as f:
+    for _ in range(1300):
+        f.write(pad + "\n")
+    f.write(open(sys.argv[1]).read())
+PY
+hook SessionEnd old-sid "$SCRATCH/big.jsonl" clear | "$END"
+printf '3\n' > "$REEVE_HOME/config/session-start-budget"
+t0=$(date +%s)
+OUT=$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" 2>"$SCRATCH/err")
+t1=$(date +%s)
+C=$(ctx_of "$OUT")
+ck_eq "3e today's shape: the transcript is real size" "$([ "$(wc -c < "$SCRATCH/big.jsonl")" -gt 5000000 ] && echo yes)" yes
+if [ $((t1 - t0)) -le 5 ]; then ok "3e today's shape: answered inside the budget ($((t1 - t0))s)"
+else bad "3e today's shape: answered inside the budget" "$((t1 - t0))s"; fi
+ck_has "3e today's shape: the digest" "$C" '[liege] liege prompt 34: please do thing 34'
+ck_has "3e today's shape: the open items" "$C" "$OPEN34"
+ck_has "3e today's shape: name and errands said to be finishing" "$C" 'finish in the background'
+i=0; while [ ! -f "$REEVE_HOME/state/sessions/new-sid/carry" ] && [ "$i" -lt 300 ]; do sleep 0.2; i=$((i + 1)); done
+ck_eq "3e today's shape: all 17 adopted behind it" "$(grep -l '^session=new-sid$' "$REEVE_HOME"/state/fin*.meta "$REEVE_HOME"/state/live*.meta | wc -l | tr -d ' ')" 17
+ck_has "3e today's shape: the carry's result holds the open items" "$(cat "$REEVE_HOME/state/sessions/new-sid/carry" 2>/dev/null)" "$OPEN34"
+
 echo '--- 3b. after anything but /clear: an offer ---'
 # ended_ago <seconds>: the trail, and the old session's last heartbeat with it
 ended_ago() {
@@ -596,6 +807,8 @@ ck_has '3b --resume: the name' "$OUT" 'Name: Aldric, claimed'
 ck_eq '3b --resume: the name recorded' "$(cat "$REEVE_HOME/state/sessions/new-sid/name" 2>/dev/null)" Aldric
 ck_eq '3b --resume: its errand adopted' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" new-sid
 ck_has '3b --resume: the digest' "$OUT" '[liege] liege prompt 34: please do thing 34'
+ck_has '3b --resume: the open items, verbatim' "$OUT" "$OPEN34"
+ck_eq '3b --resume: nothing owed, it printed it all' "$(ls "$REEVE_HOME/state/sessions/new-sid/carry.owed" 2>/dev/null)" ''
 ck_eq '3b --resume: successor recorded' "$(cat "$REEVE_HOME/state/sessions/old-sid/successor" 2>/dev/null)" new-sid
 ck_eq '3b --resume: the trail is taken' "$(trails)" 0
 ck_eq '3b --resume: how it was taken, recorded' "$(cat "$REEVE_HOME/state/sessions/new-sid/carried" 2>/dev/null)" 'old-sid resume'
