@@ -140,7 +140,14 @@ for c in 'x; pkill -f y' \
          'lsof -ti :3000 | xargs kill -9' 'kill $(lsof -t -i:3000)' 'kill -9 "$(lsof -ti:3000)"' \
          'kill `lsof -t -i:3000`' 'kill $(ps -o pid= -p 1)' 'kill $(pidof zsh)' 'pidof zsh | xargs kill' \
          'kill $(fuser 3000/tcp)' 'fuser -k 3000/tcp' 'fuser -km /mnt' 'xargs -n1 kill < pids' \
-         'pgrep zsh 2>&1 | xargs kill' 'pgrep zsh |& xargs kill'; do
+         'pgrep zsh 2>&1 | xargs kill' 'pgrep zsh |& xargs kill' \
+         'pgrep -f zsh | while read p; do kill -HUP "$p"; done' \
+         'pgrep -f x | while read p; do kill $p; done' \
+         'for p in $(pgrep zsh); do kill $p; done' 'for p in `pgrep zsh`; do kill $p; done' \
+         $'pgrep -f zsh | while read p\ndo\n  kill -HUP "$p"\ndone' \
+         "ps aux | grep zsh | awk '{print \$2}' | while read p; do kill \"\$p\"; done" \
+         'lsof -ti:3000 | while read p; do kill -9 "$p"; done' \
+         'for p in $(lsof -t -i:3000); do kill $p; done'; do
   judge "$c"; rc=$?
   eq "3 refuses: $c" "$rc" 2
 done
@@ -156,7 +163,8 @@ for c in 'kill "$p"' 'p=$!; kill -HUP "$p"' 'kill -15 "$p"' 'kill -- -"$pgid"' \
          'kill $(cat "$pidfile")' 'kill -1 "$p"' "kill '-1' \"\$p\"" 'kill -1 -- -"$pgid"' \
          'kill "$p"; sleep 1; pgrep -P $$' 'pgrep -f myserver && kill "$p"' 'pgrep -f x || kill "$p"' \
          'echo xargs; kill "$p"' 'lsof -ti :3000' 'fuser -v 3000/tcp' 'ps aux | grep zsh' \
-         'git diff main...fix/x'; do
+         'git diff main...fix/x' 'pgrep x; kill "$p"' 'ps aux | grep zsh; kill "$p"' \
+         'lsof -i :4321 | grep LISTEN; kill "$p"'; do
   judge "$c"; rc=$?
   eq "4 allows: $c" "$rc" 0
 done
