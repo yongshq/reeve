@@ -134,6 +134,12 @@ eq  "4 a hall holder's pane is asked of hall"               "$(acts)" "hall pane
 eq  "4 a holder with no place, of herdr"                    "$(acts)" "herdr pane_vacant w2:p1 /herdr.sock"
 : > "$ACTS"; lib name_live_elsewhere Hugh 'w9:p9@/x.sock' me >/dev/null
 eq  "4 a name's holder the same way"                        "$(acts)" "hall pane_vacant w1:p1 /hall.sock"
+# Idle past session-stale, its heartbeat no longer counts: only its pane does.
+printf '%s\n' "$(( $(date +%s) - 100000 ))" > "$SESS/rh/seen"
+: > "$ACTS"; lib name_live_elsewhere Hugh 'w9:p9@/x.sock' me >/dev/null; rc=$?
+eq  "4 an idle holder's pane is still asked, of hall"       "$(acts)" "hall pane_vacant w1:p1 /hall.sock"
+eq  "4 and, not vacant, it holds the name"                  "$rc" 0
+printf '%s\n' "$(date +%s)" > "$SESS/rh/seen"
 printf 'g1@/hall.sock\n' > "$SESS/rh/group.hall"; printf 'g2@/herdr.sock\n' > "$SESS/rd/group.hall"
 : > "$ACTS"; REEVE_SESSION=me lib group_held_elsewhere me hall >/dev/null
 has "4 a group's holder on hall, of hall"                   "$(acts)" "hall pane_gone w1:p1 /hall.sock"

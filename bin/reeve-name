@@ -12,12 +12,21 @@
 # built in, or config/reeve-names, one per line. A name is letters and hyphens,
 # a letter first, at most 12.
 #
-# claim, set and $REEVE_NAME all refuse a name a live reeve on another pane
-# holds: two reeves under one name would label their hands alike. A holder is
-# live while its heartbeat is fresh and its pane, if it recorded one, still
-# runs a harness. On refusal, retry once the holder has gone rather than take a
-# pool name silently; $REEVE_NAME just falls through to the pool, with a
-# warning.
+# claim, set and $REEVE_NAME all refuse a name another reeve holds: two reeves
+# under one name would label their hands alike. A holder with a recorded pane
+# holds while that pane is not provably vacant, however long it has been quiet:
+# its server must answer that the pane is gone or back at a shell, and one that
+# cannot be asked holds it. A holder with no pane holds while its heartbeat is
+# fresh. Either lets go at once when it ended (a trail its SessionEnd left, or
+# a successor record), or when a later session is recorded on its pane after
+# its heartbeat went stale, which is also how the liege frees a name a reused
+# pane still holds: run reeve-name set in that pane. A holder on this same pane
+# is the session /clear replaced, never a rival. On refusal, retry once the
+# holder has gone rather than take a pool name silently; $REEVE_NAME just
+# falls through to the pool, with a warning.
+#
+# The pool never offers a name that still owns something: an errand in flight,
+# an undelivered wake, or a trail inside config/resume-window.
 #
 # Inside herdr, every form also labels the reeve's own workspace with the name,
 # unless another live reeve already holds it, and its own tab, never any other,
@@ -85,10 +94,16 @@ case $cmd in
     trap 'lock_release "$lk"' EXIT
     if rival=$(name_live_elsewhere "$want" "$(reeve_pane)" "$s"); then
       # A holder that crashed lets go once its pane closes or falls back to a
-      # shell, or its heartbeat is session-stale old. Retrying keeps the name;
-      # running bare takes a new one for good, which is the liege's call.
+      # shell, or, with no pane, once its heartbeat is session-stale old.
+      # Retrying keeps the name; running bare takes a new one for good, which
+      # is the liege's call.
       where=elsewhere; [ -n "$(reeve_pane)" ] && where='on another pane'
-      die "'$want' is held by live reeve $rival $where. if that reeve is gone, retry reeve-name $cmd $want once its pane is closed, or once its last heartbeat is $(config_get session-stale 900)s old. a new name from the pool (reeve-name, bare) only if the liege agrees"
+      if [ -n "$(session_pane "$rival" | tr -d '[:space:]')" ]; then
+        when="once its pane ($(session_pane "$rival" | tr -d '[:space:]')) is closed or no longer runs a harness"
+      else
+        when="once its last heartbeat is $(config_get session-stale 900)s old"
+      fi
+      die "'$want' is held by live reeve $rival $where. if that reeve is gone, retry reeve-name $cmd $want $when. a new name from the pool (reeve-name, bare) only if the liege agrees"
     fi
     # claim takes back a name a handoff recorded, so a group this session made
     # under another name is let go and claim finds the one its name kept. set

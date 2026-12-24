@@ -60,7 +60,26 @@ unset HERDR_WORKSPACE_ID HERDR_ENV REEVE_BACKEND \
       HALL_ENV HALL_PANE_ID HALL_SOCKET_PATH HALL_TAB_ID HALL_WORKSPACE_ID HALL_BIN_PATH \
       HALL_SESSION HALL_CLIENT_SOCKET_PATH REEVE_HALL_BIN REEVE_HALL_SOCKET REEVE_HALL_SESSION
 mkdir -p "$SCRATCH/fakebin"
-printf '#!/bin/sh\nexit 1\n' > "$SCRATCH/fakebin/herdr"; chmod +x "$SCRATCH/fakebin/herdr"
+# herdr refuses everything too, unless STUB_SOCK is set: then it is one server
+# on that socket, with STUB_PANES the panes that exist and STUB_FG the
+# foreground process of each, so a holder's pane can be asked.
+cat > "$SCRATCH/fakebin/herdr" <<'HERDR'
+#!/usr/bin/env bash
+[ -n "${STUB_SOCK:-}" ] || exit 1
+case "$1 $2" in
+  'session list')
+    printf '{"sessions":[{"default":true,"name":"stub","socket_path":"%s"}]}\n' "$STUB_SOCK" ;;
+  'pane get')
+    for p in ${STUB_PANES:-}; do
+      [ "$p" = "$3" ] && { printf '{"result":{"pane":{"pane_id":"%s"}}}\n' "$3"; exit 0; }
+    done
+    printf '{"error":{"code":"pane_not_found"}}\n' >&2; exit 1 ;;
+  'pane process-info')
+    printf '{"result":{"process_info":{"foreground_processes":[{"name":"%s"}]}}}\n' "${STUB_FG:-zsh}" ;;
+  *) exit 1 ;;
+esac
+HERDR
+chmod +x "$SCRATCH/fakebin/herdr"
 printf '#!/bin/sh\nexit 1\n' > "$SCRATCH/fakebin/hall"; chmod +x "$SCRATCH/fakebin/hall"
 PATH="$SCRATCH/fakebin:$PATH"; export PATH
 
@@ -161,7 +180,7 @@ eq "6 set refuses it the same way" "1" "$rc"
 eq "6 claim allows it from the same pane, which /clear replaced" "Wulf" \
    "$(HERDR_PANE_ID=w1:p1 REEVE_SESSION=me "$N" claim Wulf 2>/dev/null)"
 fresh
-record gone Wulf dead w1:p1
+record gone Wulf dead
 eq "6 claim allows a name only a gone reeve held" "Wulf" \
    "$(HERDR_PANE_ID=w2:p1 REEVE_SESSION=me "$N" claim Wulf 2>/dev/null)"
 REEVE_SESSION=me "$N" set Galen >/dev/null 2>&1
@@ -296,6 +315,122 @@ printf 'target=bare:1\nbackend=bare\n' >> "$REEVE_HOME/state/other.meta"
 out=$(REEVE_SESSION=heir REEVE_ROOT="$STUB" "$ROOT/bin/reeve-adopt" other 2>&1); rc=$?
 eq "16 a backend with no relabel still adopts" "0" "$rc"
 eq "16 and the record still names the new reeve" "reeve=Percy" "$(grep '^reeve=' "$REEVE_HOME/state/other.meta")"
+
+printf '\n--- how long a name is held ---\n'
+# A holder with a pane holds its name while that pane is not provably vacant,
+# whatever its heartbeat says: a reeve quiet past session-stale is still there.
+SOCK="$SCRATCH/herdr.sock"
+P="w3:p1@$SOCK"
+claim() { # claim <sid> <name> [<env>...]   rc of a claim from a pane of its own
+  local sid=$1 want=$2; shift 2
+  env STUB_SOCK="$SOCK" REEVE_SESSION="$sid" HERDR_PANE_ID=w5:p1 HERDR_SOCKET_PATH="$SOCK" "$@" \
+    "$N" claim "$want" >/dev/null 2>&1
+  printf '%s\n' "$?"
+}
+fresh
+record idle Aldric dead "$P"
+eq "17 an idle holder whose pane still runs the harness keeps its name" "1" \
+   "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=claude)"
+eq "17 a pane that cannot be asked keeps it too" "1" "$(claim me Aldric STUB_SOCK=)"
+eq "17 a pane back at a shell lets it go" "0" "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=zsh)"
+fresh
+record idle Aldric dead "$P"
+eq "17 so does a pane that is gone" "0" "$(claim me Aldric STUB_PANES=)"
+fresh
+record idle Aldric dead
+eq "17 a holder with no pane holds only while its heartbeat is fresh" "0" "$(claim me Aldric)"
+
+# Ended: a trail its SessionEnd left, or a successor record, lets go at once,
+# heartbeat fresh and pane still running a harness (what /clear leaves).
+trail() { # trail <sid> <name> <ended>
+  mkdir -p "$REEVE_HOME/state/trails"
+  printf 'key=pane %s\nsession=%s\nname=%s\nreason=clear\nended=%s\n' "$P" "$1" "$2" "$3" \
+    > "$REEVE_HOME/state/trails/t-$1"
+}
+fresh
+record ended Aldric alive "$P"
+trail ended Aldric "$NOW"
+eq "18 a holder that left a trail lets go at once" "0" \
+   "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=claude)"
+fresh
+record ended Aldric alive "$P"
+trail ended Aldric "$(( NOW - 600 ))"
+eq "18 not once it was seen after its trail: it came back" "1" \
+   "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=claude)"
+fresh
+record ended Aldric alive "$P"
+printf 'next\n' > "$SESS/ended/successor"
+touch -t "$(date -r "$NOW" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$NOW" +%Y%m%d%H%M.%S)" "$SESS/ended/successor"
+eq "18 a holder with a successor record lets go at once" "0" \
+   "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=claude)"
+
+# Superseded: a later session recorded on the holder's pane is what runs there
+# now. Only once the holder's own heartbeat is stale, never a live reeve's.
+fresh
+record idle Aldric dead "$P"
+mkdir -p "$SESS/later"; printf '%s\n' "$NOW" > "$SESS/later/seen"; printf '%s\n' "$P" > "$SESS/later/pane"
+eq "19 an idle holder whose pane a later session took lets go" "0" \
+   "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=claude)"
+fresh
+record live Aldric alive "$P"
+mkdir -p "$SESS/nested"; printf '%s\n' "$(( NOW + 5 ))" > "$SESS/nested/seen"; printf '%s\n' "$P" > "$SESS/nested/pane"
+eq "19 a live holder keeps it, whatever else runs nested in its pane" "1" \
+   "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=claude)"
+# The liege frees a name a reused pane still holds by running set in it.
+fresh
+record idle Aldric dead "$P"
+STUB_SOCK="$SOCK" REEVE_SESSION=liege HERDR_PANE_ID=w3:p1 HERDR_SOCKET_PATH="$SOCK" \
+  "$N" set Hugh >/dev/null 2>&1
+eq "19 set run in that pane frees it for a reeve elsewhere" "0" \
+   "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=claude)"
+
+printf '\n--- the pool hands no stranger a name that owns something ---\n'
+pool() { printf 'Aldric\nBran\n' > "$REEVE_HOME/config/reeve-names"; }
+meta() { # meta <id> <reeve> <session> [<extra line>]
+  printf 'reeve=%s\nsession=%s\noffice=scout\ndispatched=2026-12-01T00:00:00\n%s' "$2" "$3" "${4:+$4
+}" > "$REEVE_HOME/state/$1.meta"
+}
+fresh; pool
+meta e1 Aldric gone
+eq "20 a name with an errand in flight is skipped, though no record holds it" "Bran" "$(name s1)"
+fresh; pool
+meta e1 Aldric gone tornDown=2026-12-02T00:00:00
+eq "20 a torn down one owns nothing" "Aldric" "$(name s1)"
+fresh; pool
+printf 'reeve=Aldric\nsession=gone\noffice=scout\n' > "$REEVE_HOME/state/e1.meta"
+eq "20 nor one only briefed, never sent" "Aldric" "$(name s1)"
+fresh; pool
+record a Aldric dead; record b Bran dead
+meta e1 '' a
+eq "20 a record with no reeve is its owning session's name's" "Bran" "$(name s1)"
+fresh; pool
+record a Aldric dead; record b Bran dead
+mkdir -p "$SESS/a/wake"; printf 'say=x\n' > "$SESS/a/wake/1.1.00000"
+eq "20 a name with a wake not yet delivered is skipped" "Bran" "$(name s1)"
+fresh; pool
+record a Aldric dead; record b Bran dead
+mkdir -p "$SESS/a/wake"; printf 'x\n' > "$SESS/a/wake/.new.1.1"
+eq "20 a spool with only a half written entry owns nothing" "Aldric" "$(name s1)"
+fresh; pool
+record a Aldric dead; record b Bran dead
+trail a Aldric "$(( NOW - 3600 ))"
+eq "20 a name with a trail inside resume-window is skipped" "Bran" "$(name s1)"
+fresh; pool
+record a Aldric dead; record b Bran dead
+trail a Aldric "$(( NOW - 300000 ))"
+eq "20 one past it owns nothing" "Aldric" "$(name s1)"
+fresh; printf 'Aldric\n' > "$REEVE_HOME/config/reeve-names"
+meta e1 Aldric gone
+eq "20 a pool owned whole runs on with a suffix" "Aldric-II" "$(name s1)"
+# Pass 2, every name recorded: the same hold test as a claim.
+fresh; pool
+record a Aldric dead "$P"; record b Bran dead
+eq "20 pass two skips an idle holder whose pane runs the harness" "Bran" \
+   "$(STUB_SOCK="$SOCK" STUB_PANES=w3:p1 STUB_FG=claude name s1)"
+fresh; pool
+record a Aldric dead "$P"; record b Bran dead
+eq "20 and takes it once that pane is back at a shell" "Aldric" \
+   "$(STUB_SOCK="$SOCK" STUB_PANES=w3:p1 STUB_FG=zsh name s1)"
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

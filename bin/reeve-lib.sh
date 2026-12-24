@@ -762,8 +762,9 @@ session_state() { # session_state <sid> -> alive | dead | unknown
 # harness at a time, so another record naming this same pane is the session
 # that this one replaced, and its name carries over.
 #
-# Unique among the reeves alive on this home, never globally: a session long
-# gone keeps its record, and refusing its name forever would empty the pool.
+# Unique among the reeves on this home that still hold theirs (holder_holds),
+# never globally: a session long gone keeps its record, and refusing its name
+# forever would empty the pool.
 
 REEVE_NAME_POOL="Aldric Bran Cedric Edric Osric Godric Alaric Elric Wulf Hugh Odo Garth Merek
 Roland Anselm Galen Ywain Leof Rowan Percy"
@@ -1029,23 +1030,179 @@ name_holders() {
   done
 }
 
+# session_ended <sid>   0 when that session provably ended: a successor record
+# names the session that took over from it (successor_of's rule), or a trail
+# bin/reeve-session-end left names it and it was not seen after that trail,
+# past config/resume-slack (default 60s). Seen later, it came back, by a
+# resume, and carries on as itself. What SessionEnd leaves is the one proof of
+# an end a pane cannot give: /clear keeps the pane running a harness.
+session_ended() {
+  local sid=$1 f e seen slack
+  [ -n "$sid" ] || return 1
+  [ -n "$(successor_of "$sid")" ] && return 0
+  [ -d "$REEVE_HOME_D/state/trails" ] || return 1
+  seen=$(tr -dc '0-9' < "$(session_dir "$sid")/seen" 2>/dev/null)
+  slack=$(config_get resume-slack 60)
+  case $slack in ''|*[!0-9]*) slack=60 ;; esac
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    e=$(sed -n 's/^ended=//p' "$f" 2>/dev/null | head -n 1 | tr -dc '0-9')
+    [ -n "$e" ] || continue
+    [ -n "$seen" ] && [ "$seen" -gt $((e + slack)) ] && continue
+    return 0
+  done <<SESSION_ENDED_EOF
+$(grep -lxF -- "session=$sid" "$REEVE_HOME_D"/state/trails/* 2>/dev/null)
+SESSION_ENDED_EOF
+  return 1
+}
+
+# pane_superseded <sid> <pane>   0 when that session's heartbeat is stale and
+# another session's record, seen after it, names the same pane. A pane runs one
+# harness at a time, so the later one is what runs there now: the reeve that
+# was there exited with no hook to say so, and its pane went on to something
+# else. Also how the liege clears a name a reused pane still holds: any reeve
+# command run in that pane (`reeve-name set`, say) records the newer session.
+# Never while the holder's own heartbeat is fresh: a claude nested inside a
+# live reeve's pane records the same pane, and must not take its name away.
+pane_superseded() {
+  local sid=$1 pane=$2 seen f d k s
+  [ "$(session_state "$sid")" = alive ] && return 1
+  seen=$(tr -dc '0-9' < "$(session_dir "$sid")/seen" 2>/dev/null)
+  [ -n "$seen" ] || seen=0
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    d=$(dirname "$f"); k=$(basename "$d")
+    [ "$k" = "$sid" ] && continue
+    pane_eq "$(head -n 1 "$f" 2>/dev/null | tr -d '[:space:]')" "$pane" || continue
+    s=$(tr -dc '0-9' < "$d/seen" 2>/dev/null)
+    [ -n "$s" ] && [ "$s" -gt "$seen" ] && return 0
+  done <<PANE_SUPERSEDED_EOF
+$(grep -lF -- "${pane%%@*}" "$REEVE_HOME_D"/state/sessions/*/pane 2>/dev/null)
+PANE_SUPERSEDED_EOF
+  return 1
+}
+
+# holder_holds <sid> <its pane, or -> <pane asking>   0 when that named record
+# still holds its name against a session in <pane asking>.
+#
+# A holder that ended lets go at once: session_ended. Otherwise a holder with a
+# recorded pane holds for as long as that pane is not provably vacant, whatever
+# its heartbeat says: a reeve idle for an hour, its gauge not refreshing, is
+# still sitting there. Only its server answering that the pane is gone or back
+# at a shell frees it, or a later session recorded on it (pane_superseded), and
+# a pane that cannot be asked holds it. The group rule, group_held_elsewhere.
+# A holder with no pane, a reeve in a plain terminal, holds while its heartbeat
+# is fresh: there is nothing else to ask.
+#
+# A holder on the asking pane is the session /clear replaced, never a rival:
+# that is how a name survives /clear with no hook. A claude nested inside a
+# live reeve's pane looks the same, and without the hooks nothing tells the two
+# apart, so it is accepted: such a nested session inherits the name as before.
+# With the hooks, /clear leaves a trail, and the old session reads ended.
+holder_holds() {
+  local sid=$1 p=$2 pane=$3
+  [ "$p" != - ] && pane_eq "$p" "$pane" && return 1
+  # Nor the session this one took over from: session_replaced's rule.
+  session_replaced "$sid" && return 1
+  session_ended "$sid" && return 1
+  if [ "$p" = - ]; then
+    [ "$(session_state "$sid")" = alive ]
+    return
+  fi
+  pane_superseded "$sid" "$p" && return 1
+  ! pane_vacant "$p" "$(session_backend "$sid")"
+}
+
 # name_live_elsewhere <name> <pane> [<except sid>]
-#   prints the live session holding <name> on another pane, rc 0 if there is one.
-#   A holder on this same pane is the session this one replaced, so not a rival.
-#   Nor is one whose pane no longer runs a harness: holder_live's rule.
+#   prints the session holding <name> against a session on <pane>, by
+#   holder_holds, rc 0 if there is one.
 name_live_elsewhere() {
   local want=$1 pane=$2 n st p sid
   while read -r n st p sid; do
-    [ "$n" = "$want" ] && [ "$st" = alive ] || continue
-    pane_eq "$p" "$pane" && continue
-    # Nor the session this one took over from: session_replaced's rule.
-    session_replaced "$sid" && continue
-    [ "$p" != - ] && pane_vacant "$p" "$(session_backend "$sid")" && continue
+    [ "$n" = "$want" ] || continue
+    holder_holds "$sid" "$p" "$pane" || continue
     printf '%s\n' "$sid"; return 0
   done <<NAME_HOLDERS_EOF
 $(name_holders "${3:-}")
 NAME_HOLDERS_EOF
   return 1
+}
+
+# names_held <name_holders lines> <pane>   each name one of those records
+# holds against a session on <pane>, once. The pool's second pass.
+names_held() {
+  local out='' n st p sid
+  while read -r n st p sid; do
+    [ -n "$n" ] && [ -n "$sid" ] || continue
+    lines_has "$n" "$out" && continue
+    holder_holds "$sid" "$p" "$2" && out="$out$n
+"
+  done <<NAMES_HELD_EOF
+$1
+NAMES_HELD_EOF
+  printf '%s' "$out"
+}
+
+# names_owning   every name that still owns something, once each. The pool
+# never hands one of these to a new reeve, which would otherwise take up what
+# that reeve left: an errand in flight under it (its record's `reeve=`, else
+# its owning session's name; in flight by the sentry's rule, a target or a
+# dispatch stamp and no tornDown), a wake not yet delivered in the spool of a
+# session that held it, or a trail naming it inside config/resume-window.
+#
+# One awk over every record, a thousand at a time, as bin/reeve-listing reads
+# them: most are torn down.
+names_owning() {
+  local st="$REEVE_HOME_D/state" metas i d f sid n e now win reeve own
+  now=${REEVE_NOW:-$(date +%s)}
+  win=$(config_get resume-window 259200)
+  case $win in ''|*[!0-9]*) win=259200 ;; esac
+  {
+    metas=( "$st"/*.meta )
+    if [ -f "${metas[0]}" ]; then
+      i=0
+      while [ "$i" -lt ${#metas[@]} ]; do
+        awk '
+          BEGIN {
+            for (a = 1; a < ARGC; a++) {
+              f = ARGV[a]; torn = 0; split("", v); split("", got)
+              while ((getline line < f) > 0) {
+                j = index(line, "="); if (j < 2) continue
+                k = substr(line, 1, j - 1); if (k in got) continue
+                got[k] = 1; v[k] = substr(line, j + 1)
+                if (k == "tornDown" && v[k] != "") torn = 1
+              }
+              close(f)
+              if (!torn && (v["target"] != "" || v["dispatched"] != ""))
+                printf "%s\037%s\n", v["reeve"], v["session"]
+            }
+            exit
+          }' "${metas[@]:$i:1000}"
+        i=$((i + 1000))
+      done
+    fi | while IFS=$'\037' read -r reeve own; do
+      if valid_reeve_name "$reeve"; then printf '%s\n' "$reeve"
+      elif [ -n "$own" ]; then session_name "$own"
+      fi
+    done
+    for d in "$st"/sessions/*/wake; do
+      [ -d "$d" ] || continue
+      for f in "$d"/*; do
+        [ -f "$f" ] || continue
+        sid=$(basename "$(dirname "$d")")
+        session_name "$sid"
+        break
+      done
+    done
+    for f in "$st"/trails/*; do
+      [ -f "$f" ] || continue
+      n=$(sed -n 's/^name=//p' "$f" 2>/dev/null | head -n 1 | tr -d '[:space:]')
+      valid_reeve_name "$n" || continue
+      e=$(sed -n 's/^ended=//p' "$f" 2>/dev/null | head -n 1 | tr -dc '0-9')
+      [ -n "$e" ] && [ $((now - e)) -le "$win" ] && printf '%s\n' "$n"
+    done
+  } | grep . | sort -u
+  return 0
 }
 
 name_store() { # name_store <sid> <name>
@@ -1110,8 +1267,10 @@ reeve_name_peek() {
 # session has no id: there is no record to hold a name, and a caller degrades.
 #
 # Order: the stored name; $REEVE_NAME; the name of the session this pane ran
-# before; the first pool name no live reeve holds, preferring one no record
-# holds at all; then <Name>-II and on, so the pool running out never fails.
+# before; the first pool name no reeve holds (name_live_elsewhere's rule),
+# preferring one no record holds at all, and never one that still owns
+# something (names_owning); then <Name>-II and on, so the pool running out
+# never fails.
 # Under a lock, so two reeves starting together never take the same name.
 reeve_name() {
   local s n lk pane holders cand k d
@@ -1142,23 +1301,29 @@ reeve_name() {
     [ -n "$n" ] && name_live_elsewhere "$n" "$pane" "$s" >/dev/null && n=''
   fi
   if [ -z "$n" ]; then
-    local pool k2 suffix='' named alive
+    local pool k2 suffix='' named held='' asked='' owned
     pool=$(reeve_name_pool)
     named=$(printf '%s\n' "$holders" | cut -d' ' -f1)
-    alive=$(printf '%s\n' "$holders" | awk '$2 == "alive" { print $1 }')
+    # Never a name that still owns something: a stranger under it would take up
+    # what the reeve of that name left. names_owning's rule.
+    owned=$(names_owning)
     # A spent pool runs on in numerals, <Name>-II and on: a name is letters and
     # hyphens, so a digit would not pass, and the numeral suits the household.
     for k2 in '' II III IV V VI VII VIII IX X; do
       suffix=${k2:+-$k2}
-      # held by no record at all, then held by no live one
+      # held by no record at all, then held by none by name_live_elsewhere's
+      # rule, asked once and only when the first pass finds nothing
       for cand in $pool; do
         valid_reeve_name "$cand$suffix" || continue
+        lines_has "$cand$suffix" "$owned" && continue
         lines_has "$cand$suffix" "$named" || { n=$cand$suffix; break; }
       done
       [ -n "$n" ] && break
+      [ -n "$asked" ] || { held=$(names_held "$holders" "$pane"); asked=yes; }
       for cand in $pool; do
         valid_reeve_name "$cand$suffix" || continue
-        lines_has "$cand$suffix" "$alive" || { n=$cand$suffix; break; }
+        lines_has "$cand$suffix" "$owned" && continue
+        lines_has "$cand$suffix" "$held" || { n=$cand$suffix; break; }
       done
       [ -n "$n" ] && break
     done

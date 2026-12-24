@@ -9,8 +9,9 @@
 #      again, so a kept id can name someone else's tab
 #   3  a pane key is its id on its server, and herdr restores both, so the
 #      same key after a restart is the same pane
-#   4  a name is held only while its holder's pane still runs a harness, and a
-#      refused claim says to retry rather than take a pool name
+#   4  a name is held while its holder's pane still runs a harness, however
+#      quiet the holder, until it ended, and a refused claim says to retry
+#      rather than take a pool name
 #   5  the session /clear replaced in this pane is adoptable at once
 #   6  reeve-adopt --mine takes only this reeve's orphans and lists the rest
 #   7  --orphans names the one dead reeve its errands carry, and how to resume it
@@ -222,6 +223,29 @@ fresh
 record old Aldric alive "w3:p1@/elsewhere.sock"
 got=$(REEVE_SESSION=new "$ROOT/bin/reeve-name" claim Aldric 2>&1); rc=$?
 eq  "4 a pane that cannot be asked still holds it"           "$rc" 1
+# The heartbeat goes stale on a reeve that sits idle with no gauge refreshing
+# it. The pane is still running it, so it still holds its name.
+fresh
+record old Aldric dead "w3:p1$S"
+got=$(REEVE_SESSION=new STUB_PANES='w3:p1' STUB_FG=claude "$ROOT/bin/reeve-name" claim Aldric 2>&1); rc=$?
+eq  "4 an idle holder on a pane still running it holds it"   "$rc" 1
+fresh
+record old Aldric dead "w3:p1@/elsewhere.sock"
+got=$(REEVE_SESSION=new "$ROOT/bin/reeve-name" claim Aldric 2>&1); rc=$?
+eq  "4 so does an idle one on a pane that cannot be asked"   "$rc" 1
+# Ended: what SessionEnd leaves, and the successor record session-start writes.
+fresh
+record old Aldric alive "w3:p1$S"
+mkdir -p "$REEVE_HOME/state/trails"
+printf 'key=pane w3:p1%s\nsession=old\nname=Aldric\nreason=clear\nended=%s\n' "$S" "$NOW" \
+  > "$REEVE_HOME/state/trails/x"
+got=$(REEVE_SESSION=new STUB_PANES='w3:p1' STUB_FG=claude "$ROOT/bin/reeve-name" claim Aldric 2>&1)
+eq  "4 a holder that ended, by its trail, lets go at once"   "$got" Aldric
+fresh
+record old Aldric alive "w3:p1$S"
+printf 'next\n' > "$SESS/old/successor"
+got=$(REEVE_SESSION=new STUB_PANES='w3:p1' STUB_FG=claude "$ROOT/bin/reeve-name" claim Aldric 2>&1)
+eq  "4 and by a successor record"                            "$got" Aldric
 
 echo "--- 5. the session /clear replaced is adoptable at once ---"
 fresh
@@ -410,7 +434,13 @@ echo "--- 15. the refusal says when a crashed holder lets go ---"
 fresh
 record old Aldric alive "w3:p1$S"
 got=$(REEVE_SESSION=new STUB_PANES='w3:p1' STUB_FG=claude "$ROOT/bin/reeve-name" claim Aldric 2>&1)
-has "15 once its heartbeat is that old, not within it" "$got" "once its last heartbeat is 900s old"
+has "15 with a pane, once that pane is closed or runs no harness" "$got" \
+    "once its pane (w3:p1$S) is closed or no longer runs a harness"
+nas "15 not by its heartbeat, which does not free it"            "$got" "heartbeat"
+fresh
+record old Aldric alive
+got=$(REEVE_SESSION=new "$ROOT/bin/reeve-name" claim Aldric 2>&1)
+has "15 with none, once its heartbeat is that old, not within it" "$got" "once its last heartbeat is 900s old"
 
 echo "--- 16. file mtime reads clean on this platform ---"
 touch "$SCRATCH/mt"
