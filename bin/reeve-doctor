@@ -141,7 +141,11 @@ fi
 # Well inside means at most half of it: a run lands interval plus a debounce
 # plus the gauge's own runtime after the last, so an interval just under
 # session-stale still lets a quiet reeve flicker out every cycle. The fix it
-# suggests is derived the same way, half of session-stale capped at 60s.
+# suggests is derived the same way, half of session-stale capped at 60s. A
+# session-stale under 2s has no such value, since the least refreshInterval is
+# 1s, so then the fix it names is session-stale itself, never a value that
+# would still warn. Any finite interval of at least 1s is a number of seconds:
+# no upper bound but that half.
 #
 # Which settings: the files Claude Code itself reads for a session started
 # here, highest precedence first, and the first that sets statusLine decides,
@@ -156,6 +160,14 @@ if command -v claude >/dev/null 2>&1; then
   hstale=$(config_get session-stale 900)
   case $hstale in ''|*[!0-9]*) hstale=900 ;; esac
   hsug=$(( hstale / 2 )); [ "$hsug" -le 60 ] || hsug=60; [ "$hsug" -ge 1 ] || hsug=1
+  # hfix <the fix line>   that line, or, when no refreshInterval can be inside
+  # half of session-stale, the session-stale to raise instead
+  hfix() {
+    if [ "$hstale" -ge 2 ]; then printf '             %s\n' "$1"; return; fi
+    printf '             session-stale (%ss) is too short for any refreshInterval, whose\n' "$hstale"
+    printf '             least is 1s: raise it to 2 or more (default 900) in\n'
+    printf '             %s\n' "$(config_file session-stale)"
+  }
   ldir=$PWD
   if common=$(git -C "$PWD" rev-parse --git-common-dir 2>/dev/null) \
      && common=$(cd "$PWD" && cd "$common" 2>/dev/null && pwd -P); then
@@ -191,7 +203,7 @@ for p in files:
     r = sl.get("refreshInterval")
     if not isinstance(r, (int, float)) or isinstance(r, bool) or (math.isfinite(r) and r < 1):
         print("unset\t" + p); sys.exit()
-    if not math.isfinite(r) or r > 86400:
+    if not math.isfinite(r):
         print("bad %s\t%s" % (json.dumps(r), p)); sys.exit()
     shown = str(int(r)) if r == int(r) else str(r)
     print("%s %s\t%s" % ("ok" if 2 * r <= stale else "slow", shown, p)); sys.exit()
@@ -207,23 +219,23 @@ print("none\t" + files[-1])
       printf '             read from %s\n' "$hfile" ;;
     'slow '*)
       printf '  heartbeat  statusline re-run every %ss, more than half of session-stale (%ss): a\n' "${hb#slow }" "$hstale"
-      printf '             quiet reeve can read gone between runs. Set "refreshInterval": %s\n' "$hsug"
-      printf '             in statusLine in %s\n' "$hfile"
+      printf '             quiet reeve can read gone between runs.\n'
+      hfix "$(printf 'Set "refreshInterval": %s in statusLine in %s' "$hsug" "$hfile")"
       WARN=$((WARN+1)) ;;
     'bad '*)
       printf '  heartbeat  statusline refreshInterval %s in %s is not a usable\n' "${hb#bad }" "$hfile"
       printf '             number of seconds, so whether a quiet reeve stays live is unknown.\n'
-      printf '             Set "refreshInterval": %s in statusLine there\n' "$hsug"
+      hfix "$(printf 'Set "refreshInterval": %s in statusLine there' "$hsug")"
       WARN=$((WARN+1)) ;;
     unset)
       printf '  heartbeat  statusline has no refreshInterval (%s): a reeve quiet past\n' "$hfile"
       printf '             session-stale (%ss) reads gone and drops out of reeve-listing\n' "$hstale"
-      printf '             fix it once: add "refreshInterval": %s to statusLine there\n' "$hsug"
+      hfix "$(printf 'fix it once: add "refreshInterval": %s to statusLine there' "$hsug")"
       WARN=$((WARN+1)) ;;
     none)
       printf '  heartbeat  no statusline in %s, so no gauge: a reeve reads live only\n' "$hfile"
       printf '             while its commands run. Install the gauge (docs/context-and-handoff.md)\n'
-      printf '             with "refreshInterval": %s in statusLine\n' "$hsug"
+      hfix "$(printf 'with "refreshInterval": %s in statusLine' "$hsug")"
       WARN=$((WARN+1)) ;;
     unreadable)
       printf '  heartbeat  could not read %s, so whether a quiet reeve stays live is unknown\n' "$hfile"

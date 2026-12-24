@@ -13,10 +13,13 @@
 #   5. a settings file it cannot parse: says so, never a guess
 #   6. no claude on PATH: no line at all
 #   7. it reads the settings and writes nothing to them
-#   8. a refreshInterval no timer can use (huge, Infinity, NaN): says so with
-#      the fix, never a shell error, never "could not read"
+#   8. a refreshInterval no timer can use (Infinity, NaN): says so with the
+#      fix, never a shell error, never "could not read"; a huge finite one is
+#      still a number, judged against session-stale like any other
 #   9. project settings in this directory outrank the user's, project local
 #      first, found at the repository root (the main checkout's for a worktree)
+#  10. a session-stale under 2s, inside whose half no refreshInterval fits:
+#      names config/session-stale as the fix, never a value that still warns
 #
 # claude, herdr and hall are fakes first on PATH. CLAUDE_CONFIG_DIR points at a
 # scratch directory, so the liege's real settings are never read here.
@@ -77,6 +80,10 @@ has "1 says re-run every 60s while idle"                      "$(beat "$out")" "
 has "1 names the file it read"                                "$(beat "$out")" "read from $SET"
 nas "1 no fix line"                                           "$(beat "$out")" "refreshInterval"
 sl 450; has "1 exactly half is ok"                            "$(beat "$(doctor)")" "re-run every 450s while idle"
+# No cap but half of session-stale: a long one takes a long timer.
+stale 200000; sl 90000
+has "1 90000 inside half of session-stale 200000 is ok"       "$(beat "$(doctor)")" "re-run every 90000s while idle, inside half of session-stale (200000s)"
+rm -f "$REEVE_HOME/config/session-stale"
 printf '1 said: %s\n' "$(beat "$out")"
 
 echo "--- 2. no timer ---"
@@ -85,7 +92,7 @@ out=$(doctor)
 has "2 names the missing timer and the file"                  "$(beat "$out")" "statusline has no refreshInterval ($SET)"
 has "2 says what it costs"                                    "$(beat "$out")" "reads gone and drops out of reeve-listing"
 has "2 with the one-line fix"                                 "$(beat "$out")" 'fix it once: add "refreshInterval": 60 to statusLine there'
-for p in '60 30' '61 30' '2 1' '1 1' '119 59' '1000 60'; do
+for p in '60 30' '61 30' '3 1' '2 1' '119 59' '1000 60'; do
   stale "${p% *}"
   has "2 session-stale ${p% *}: the fix says ${p#* }"           "$(beat "$(doctor)")" "add \"refreshInterval\": ${p#* } to statusLine"
 done
@@ -155,7 +162,7 @@ eq  "7 the settings are untouched"                            "$(cksum < "$SET")
 eq  "7 nothing else appears beside them"                      "$(ls "$CLAUDE_CONFIG_DIR")" "settings.json"
 
 echo "--- 8. a refreshInterval no timer can use ---"
-for v in 1e20 100000000000000000000 1e400 Infinity -Infinity NaN 86401; do
+for v in 1e400 Infinity -Infinity NaN; do
   sl "$v"; out=$(doctor)
   has "8 $v: not a usable number"                             "$(beat "$out")" "is not a usable"
   has "8 $v: with the fix"                                    "$(beat "$out")" 'Set "refreshInterval": 60 in statusLine there'
@@ -164,6 +171,14 @@ for v in 1e20 100000000000000000000 1e400 Infinity -Infinity NaN 86401; do
   eq  "8 $v: counted once"                                    "$(warns "$out")" "$((b1 + 1))"
 done
 sl 86400; has "8 a day is still a number"                     "$(beat "$(doctor)")" "re-run every 86400s, more than half"
+# Huge but finite is still a number of seconds: no cap but half of
+# session-stale, so these are slow against 900, never unusable.
+for p in '86401 86401' '100000000000000000000 100000000000000000000' '1e20 100000000000000000000'; do
+  sl "${p% *}"; out=$(doctor)
+  has "8 ${p% *} is a number, more than half"                 "$(beat "$out")" "re-run every ${p#* }s, more than half"
+  nas "8 ${p% *}: not called unusable"                        "$(beat "$out")" "is not a usable"
+  nas "8 ${p% *}: no shell error"                             "$out" "integer expression"
+done
 
 echo "--- 9. project settings outrank the user's ---"
 sl 900
@@ -193,6 +208,29 @@ else
   ok "9 (no git: repository cases not applicable)"
 fi
 rm -f "$CLAUDE_CONFIG_DIR/settings.json"
+
+echo "--- 10. a session-stale too short for any refreshInterval ---"
+# The least refreshInterval is 1s, and 2*1 > session-stale under 2, so any
+# value advised would warn again: the fix is session-stale itself.
+for st in 1 0; do
+  stale "$st"
+  for setup in 'sl 1' 'sl 900' 'sl Infinity' 'unset' 'none'; do
+    case $setup in
+      unset) printf '{"statusLine":{"type":"command","command":"x"}}\n' > "$SET" ;;
+      none)  printf '{"model":"x"}\n' > "$SET" ;;
+      *)     $setup ;;
+    esac
+    out=$(doctor); b=$(beat "$out")
+    has "10 stale $st, $setup: too short for any refreshInterval" "$b" "session-stale (${st}s) is too short for any refreshInterval"
+    has "10 stale $st, $setup: names config/session-stale"     "$b" "$REEVE_HOME/config/session-stale"
+    nas "10 stale $st, $setup: advises no refreshInterval value" "$b" '"refreshInterval": '
+    eq  "10 stale $st, $setup: counted once"                   "$(warns "$out")" "$((b1 + 1))"
+  done
+done
+printf '10 said: %s\n' "$b"
+stale 2; sl 1
+has "10 session-stale 2 takes a 1s timer"                     "$(beat "$(doctor)")" "re-run every 1s while idle, inside half of session-stale (2s)"
+rm -f "$REEVE_HOME/config/session-stale" "$SET"
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]
