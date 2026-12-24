@@ -114,7 +114,7 @@ nas "3 never the settings-relative form"      "$deny" "Edit(/$(cd "$SCRATCH/api"
 # none.
 nas "3 no rule the harness would ignore"      "$deny" "Write("
 nas "3 nor a Glob one"                        "$deny" "Glob("
-eq  "3 the office's own file is untouched"    "$(grep -c 'deny' "$STUB/offices/mason.settings.json")" 0
+eq  "3 the office's own file is untouched"    "$(cmp -s "$STUB/offices/mason.settings.json" "$ROOT/offices/mason.settings.json" && echo same || echo changed)" same
 
 echo "--- 4. a dry run still writes nothing ---"
 "$ROOT/bin/reeve-brief" peek web --office scout >/dev/null 2>&1

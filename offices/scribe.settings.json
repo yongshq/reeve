@@ -1,6 +1,13 @@
 {
   "permissions": {
     "defaultMode": "acceptEdits",
-    "allow": ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "TodoWrite"]
+    "allow": ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "TodoWrite"],
+    "deny": ["Bash(pkill:*)", "Bash(killall:*)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash",
+       "hooks": [{"type": "command", "command": "python3 -c 'import json,re,sys\nc=json.load(sys.stdin).get(\"tool_input\",{}).get(\"command\")\nif not isinstance(c,str): sys.exit(3)\nif re.search(r\"\\b(pkill|killall)\\b|\\bkill\\b[^;&|\\n]*\\s[\\x27\\x22]?-1(?![\\w.])|\\bpgrep\\b[\\s\\S]*\\bkill\\b|\\bkill\\b[\\s\\S]*\\bpgrep\\b\",c):\n  sys.stderr.write(\"kill guard: refused. pkill, killall, kill -1 and kill fed by pgrep signal by name or pattern, and a pattern also hits the liege\\x27s own terminals and apps. Signal only a PID you started (p=$!, then kill \\x22$p\\x22) or a process group you created (kill -- -\\x22$pgid\\x22). Only searching text for the word? Write it as pk[i]ll.\\n\"); sys.exit(2)\n'; r=$?; [ $r -eq 0 ] && exit 0; [ $r -eq 2 ] || echo 'kill guard: could not check this command (is python3 on PATH?), so it is refused' >&2; exit 2"}]}
+    ]
   }
 }

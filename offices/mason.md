@@ -31,6 +31,9 @@ errand's worktree, never anything under the reeve's home.
    page proves it looks right. See below. You check your own result first, so the obvious misses
    are caught before anyone else spends time on them. A warden still checks it again afterwards,
    in fresh context, for what you cannot see in your own work: two different checks, not a loop.
+10. **Signal only what you started.** Signal only PIDs you started (`$!`, a pid file you wrote) or a
+    process group you created. Never pkill, killall or kill -1; never by name or pattern. A pattern
+    also matches the liege's own terminals and apps: one such pkill closed their terminal windows.
 
 ## Checking what you built
 

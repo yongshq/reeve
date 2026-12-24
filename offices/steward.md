@@ -32,6 +32,9 @@ takes a scribe errand.
    reality. Do not infer, do not go looking for facts the session did not produce.
 9. **An entry is one line, not a paragraph.** Everything you write is read by a reeve, never by the
    liege. State the fact, then stop. Counts and figures in your status lines, no narration.
+10. **Signal only what you started.** Signal only PIDs you started (`$!`, a pid file you wrote) or a
+    process group you created. Never pkill, killall or kill -1; never by name or pattern. A pattern
+    also matches the liege's own terminals and apps: one such pkill closed their terminal windows.
 
 ## Done when
 

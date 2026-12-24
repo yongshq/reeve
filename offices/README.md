@@ -175,6 +175,32 @@ Bash is untouched by any of it, and always was. A hand has been able to write wh
 reach since the first errand, which is exactly why point 3 above exists. This closes the
 tool-shaped route the grant itself opens, and claims nothing more.
 
+## No signal by name or pattern
+
+A warden ran `pkill -HUP -f 'zsh -i' -U $(id -u) -n`. macOS `pkill` stops reading options at the
+first operand, so `-U`, `501` and `-n` became three more patterns, and SIGHUP reached every process
+of the liege's whose arguments held any of them: the login wrapper behind each terminal window
+(`--noprofile`), every hand (`--no-chrome`), browsers and games. Both terminal windows closed. The
+office text now says to signal only a PID the hand started, and every office's settings enforce it
+twice:
+
+| Guard | Catches | Misses |
+|---|---|---|
+| `deny: Bash(pkill:*)`, `Bash(killall:*)` | `a && pkill x`, `(true; pkill x)`, `echo $(pkill x)`, `/usr/bin/pkill x`, `env pkill x`, `true \| pkill x` | `bash -c 'pkill x'`, `sh -c "pkill x"`, and every `kill` form |
+| `PreToolUse` hook on Bash | any command containing `pkill` or `killall`, `kill` with a `-1` argument, `kill` together with `pgrep` | a pattern spelled some other way (`ps \| grep \| xargs kill`): the office text is the guard there |
+
+Measured against claude 2.1.352 with `claude -p --settings`, a `cal` deny standing in for `pkill`
+so the probe sent no signal; the hook was measured by refusing `echo pkill`. The hook is inline in
+the settings, not a script, because dispatch copies the file verbatim and there is no path it could
+name that holds on every clone. It reads the command field only, so a description or a working
+directory that mentions pkill does not trip it, and it refuses when it cannot check (no `python3`,
+unreadable input) rather than waving the command through. The price is that searching text for the
+word is refused too: the refusal says to write it as `pk[i]ll`. `tests/kill-guard.test.bash` holds
+both guards in every office, in a rendered errand's settings, and the hook's verdicts.
+
+Only claude reads these files. Every other harness launches on its own autonomy flag with no
+settings file, so there the office text is the only guard.
+
 ## Folder trust
 
 A directory claude has never seen raises a separate trust dialog, which no permission setting

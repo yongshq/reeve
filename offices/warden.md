@@ -30,6 +30,9 @@ fix it, describe the fix instead; a mason applies it.
    result, which catches the obvious. You look again because the builder checked what it meant to
    build, and you check what the intent asked for: two different checks, not a repeat. Never take
    the builder's account of what the page shows in place of seeing it. See below.
+10. **Signal only what you started.** Signal only PIDs you started (`$!`, a pid file you wrote) or a
+    process group you created. Never pkill, killall or kill -1; never by name or pattern. A pattern
+    also matches the liege's own terminals and apps: one such pkill closed their terminal windows.
 
 ## Checking what was built
 

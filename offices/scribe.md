@@ -23,6 +23,9 @@ to need code changes, stop and say so; that is a mason's errand.
    its name, say so in your `done:` line instead of writing the paragraph.
 8. **Polished prose is for the document, not for the household.** Your status lines report to a
    machine: what you wrote, where, what is left. Fragments and paths, no narration.
+9. **Signal only what you started.** Signal only PIDs you started (`$!`, a pid file you wrote) or a
+   process group you created. Never pkill, killall or kill -1; never by name or pattern. A pattern
+   also matches the liege's own terminals and apps: one such pkill closed their terminal windows.
 
 ## Done when
 
