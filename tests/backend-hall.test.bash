@@ -264,6 +264,11 @@ has "5 run in the hand's pane, on the socket"               "$(calls)" "pane run
 # the liege's history. The stub logs "$*", so the space shows as a double one.
 has "5 typed with one leading space"                        "$(grep '^pane run ' "$LOG")" "pane run w7:p9  env -u"
 nas "5 and only one"                                        "$(grep '^pane run ' "$LOG")" "pane run w7:p9   "
+# A message to a hand is not a launch: send_text_submit passes the text through
+# unprefixed, so exactly one space separates the pane from it in the log.
+STUB_PANES='w7:p9' h send_text_submit 'w7|w7:p9|w7:t9' "hello hand"; rc=$?
+eq  "5 send_text_submit delivers"                           "$rc" 0
+eq  "5 its text goes unprefixed, no leading space"          "$(grep '^pane run ' "$LOG" | cut -d'|' -f1)" "pane run w7:p9 hello hand "
 
 echo "--- 6. label_own: its own tab only ---"
 export STUB_TABS='w61:t1'

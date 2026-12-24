@@ -409,6 +409,11 @@ has "11 typed with one leading space, out of the shell's history" "$(grep '^pane
 nas "11 and only one"                                            "$(grep '^pane run ' "$LOG")" "pane run w7:p9   "
 has "11 its foreground was read"                                 "$(calls)" "pane process-info --pane w7:p9"
 nas "11 and no Enter was nudged into it"                         "$(calls)" "send-keys"
+# A message to a hand is not a launch: send_text_submit passes the text through
+# unprefixed, so exactly one space separates the pane from it in the log.
+STUB_PANES='w7:p9' STUB_FG=claude h send_text_submit 'w7|w7:p9|w7:t9' "hello hand"; rc=$?
+eq  "11 send_text_submit delivers"                               "$rc" 0
+eq  "11 its text goes unprefixed, no leading space"              "$(grep '^pane run ' "$LOG" | sed 's/ --session.*//')" "pane run w7:p9 hello hand"
 
 echo "--- 12. pane_gone ---"
 pg() { ( . "$ROOT/backends/$1.sh"; shift; "reeve_backend_$@" ) && echo gone || echo here; }
