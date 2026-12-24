@@ -404,6 +404,9 @@ line=$("$ROOT/bin/reeve-harness" render claude "$B" --settings "$SCRATCH/s.json"
 STUB_FG=claude h launch 'w7|w7:p9|w7:t9' "$line"; rc=$?
 eq  "11 launch proves the hand once claude is in the foreground" "$rc" 0
 has "11 the line was run in the hand's pane"                     "$(calls)" "pane run w7:p9"
+# The stub logs "$*": one leading space on the line shows as a double space.
+has "11 typed with one leading space, out of the shell's history" "$(grep '^pane run ' "$LOG")" "pane run w7:p9  ${line%% *} "
+nas "11 and only one"                                            "$(grep '^pane run ' "$LOG")" "pane run w7:p9   "
 has "11 its foreground was read"                                 "$(calls)" "pane process-info --pane w7:p9"
 nas "11 and no Enter was nudged into it"                         "$(calls)" "send-keys"
 

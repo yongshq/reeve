@@ -57,7 +57,7 @@ Each is `reeve_backend_<name>_<fn>`, sourced only through `bin/reeve-backend`.
 | `available` | none | nothing | 0 if this backend can be used on this machine, else non-zero with one line on stderr saying what is missing |
 | `describe` | none | one line: name and version | 0 |
 | `create_endpoint` | `<cwd> <label> [<group>]` | one line: an opaque target string | 0 on success. With `<group>`, from `ensure_group`, the endpoint opens inside it; a backend that cannot falls back to an endpoint of its own |
-| `launch` | `<target> <cmdline>` | nothing | 0 if the command line was submitted |
+| `launch` | `<target> <cmdline>` | nothing | 0 if the command line was submitted. Both backends type it into the pane's shell with one leading space, so it stays out of the liege's history only where that shell ignores space-prefixed lines (zsh `hist_ignore_space`, bash `HISTCONTROL=ignorespace`); dispatch keeps it in `errands/<id>/launch` instead |
 | `capture` | `<target> <lines>` | up to `<lines>` lines of plain-text scrollback | 0 |
 | `send_text_submit` | `<target> <text>` | nothing | 0 only if submission was **confirmed**, not merely typed |
 | `target_exists` | `<target>` | nothing | 0 if the endpoint is still there |

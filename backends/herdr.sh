@@ -345,7 +345,12 @@ reeve_backend_herdr_launch() {
   #
   # On a retry we press Enter again and never retype: retyping would duplicate
   # the command line if the first submission actually did land.
-  _h pane run "$pane" "$cmdline" >/dev/null || return 1
+  #
+  # Typed with one leading space, so a shell that ignores space-prefixed lines
+  # (zsh hist_ignore_space, bash HISTCONTROL=ignorespace) keeps it out of the
+  # liege's history. Only this line reaches a shell; dispatch records it in the
+  # errand's `launch` file instead.
+  _h pane run "$pane" " $cmdline" >/dev/null || return 1
 
   want=$(_h_expected_bin "$cmdline") || return 0   # cannot prove it, do not block on it
   [ -n "$want" ] || return 0

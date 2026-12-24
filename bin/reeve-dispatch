@@ -752,6 +752,14 @@ if [ "$dry" = yes ]; then
   exit 0
 fi
 
+# The exact line handed to the backend, for debugging: the backend types it
+# with one leading space so it stays out of the liege's shell history, and this
+# file is where it is kept instead. Appended, one stamped line per launch, before
+# the launch itself, so a relaunch keeps the line the lost session ran and a
+# launch that fails still leaves the line it tried.
+printf '%s %s\n' "$(status_stamp)" "$cmdline" 2>/dev/null >> "$(errand_dir "$id")/launch" \
+  || warn "could not record the launch line in $(errand_dir "$id")/launch; launching anyway"
+
 # On hall a dispatch again relaunches into the copy, so the new session is
 # recorded before the launch: a retry then reads THIS session's state, alive if
 # the hand came up after all, never the lost one's. It is recorded under

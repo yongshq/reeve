@@ -259,7 +259,11 @@ has "5 relabel renames the tab by id"                       "$(calls)" "tab rena
 nas "5 never the workspace"                                 "$(calls)" "workspace rename"
 STUB_PANES='w7:p9' STUB_FG=claude h launch 'w7|w7:p9|w7:t9' "env -u HERDR_WORKSPACE_ID -u HALL_WORKSPACE_ID REEVE_HAND='x' claude --go"; rc=$?
 eq  "5 launch proves the harness behind both unsets"        "$rc" 0
-has "5 run in the hand's pane, on the socket"               "$(calls)" "pane run w7:p9 env -u HERDR_WORKSPACE_ID"
+has "5 run in the hand's pane, on the socket"               "$(calls)" "pane run w7:p9  env -u HERDR_WORKSPACE_ID"
+# One leading space, so a shell ignoring space-prefixed lines keeps it out of
+# the liege's history. The stub logs "$*", so the space shows as a double one.
+has "5 typed with one leading space"                        "$(grep '^pane run ' "$LOG")" "pane run w7:p9  env -u"
+nas "5 and only one"                                        "$(grep '^pane run ' "$LOG")" "pane run w7:p9   "
 
 echo "--- 6. label_own: its own tab only ---"
 export STUB_TABS='w61:t1'
@@ -367,7 +371,12 @@ M="$REEVE_HOME/state/one.meta"
 eq  "10 the record says hall"                               "$(grep '^backend=' "$M")" "backend=hall"
 eq  "10 and the session the hand is in"                     "$(grep '^place=' "$M")" "place=default"
 has "10 its target is a tab in the reeve's group"           "$(grep '^target=' "$M")" "target=wNEW|wNEW:p9|wNEW:t9#c"
-has "10 the hand loses hall's workspace variable too"       "$(calls)" "pane run wNEW:p9 env -u HERDR_WORKSPACE_ID -u HALL_WORKSPACE_ID REEVE_HAND='one' true"
+has "10 the hand loses hall's workspace variable too"       "$(calls)" "pane run wNEW:p9  env -u HERDR_WORKSPACE_ID -u HALL_WORKSPACE_ID REEVE_HAND='one' true"
+L="$REEVE_HOME/errands/one/launch"
+eq  "10 the launch is recorded, one line"                   "$(wc -l < "$L" | tr -d ' ')" 1
+has "10 the record is the line handed to the backend"       "$(cat "$L")" "Z env -u HERDR_WORKSPACE_ID -u HALL_WORKSPACE_ID REEVE_HAND='one' true"
+eq  "10 stamped in UTC, then the line exactly"              "$(sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z //' "$L")" \
+    "$(grep '^pane run wNEW:p9 ' "$LOG" | sed -e 's/^pane run wNEW:p9  //' -e 's/ |sock=.*//')"
 nas "10 every call on the socket, none by session"          "$(calls)" "--session"
 
 # A hall from before the flag refuses at the availability check, before any
@@ -405,6 +414,9 @@ has "11 into the copy it left"                              "$OUT" "relaunching 
 has "11 a fresh pane, marked like the first"                "$(calls)" "tab create --workspace wNEW --cwd $WT --label Scout of Escanor --no-focus --no-agent-resume"
 has "11 told it is a relaunch"                              "$(calls)" "This is a relaunch"
 has "11 its status file says so"                            "$(tail -n 1 "$REEVE_HOME/errands/one/status")" "relaunched onto existing copy after its session was lost"
+eq  "11 the relaunch appends its own launch line"           "$(wc -l < "$REEVE_HOME/errands/one/launch" | tr -d ' ')" 2
+has "11 the relaunch line is the one it ran"                "$(tail -n 1 "$REEVE_HOME/errands/one/launch")" "This is a relaunch"
+nas "11 and the first launch's line is kept as it was"      "$(head -n 1 "$REEVE_HOME/errands/one/launch")" "This is a relaunch"
 
 echo "--- 12. herdr was never run, HERDR_* never read ---"
 eq  "12 the trap herdr was never called"                    "$(cat "$TRAP" 2>/dev/null)" ''

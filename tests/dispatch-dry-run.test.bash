@@ -143,6 +143,8 @@ has "1 the launch line still carries the settings path" "$OUT" \
     "--settings $REEVE_HOME/errands/guarded/settings.json"
 eq  "1 and the file it names was not created" \
     "$([ -e "$REEVE_HOME/errands/guarded/settings.json" ] && echo present || echo absent)" absent
+eq  "1 nor a launch record" \
+    "$([ -e "$REEVE_HOME/errands/guarded/launch" ] && echo present || echo absent)" absent
 
 # --- 2. the office with NO settings file -------------------------------------
 # The warning is part of what a dry run is for: it is how the reeve finds out,

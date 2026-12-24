@@ -17,6 +17,7 @@ they reported, what is open and what it has learned, and every one of those is a
 |---|---|---|
 | every errand, its instructions, its result | `$REEVE_HOME/errands/<id>/` | reading the directory |
 | what each one reported, in order | `errands/<id>/status` | `bin/reeve-status <id>`, which reconciles the whole log |
+| the exact line each launch handed its backend | `errands/<id>/launch`, one UTC-stamped line per launch | reading the file |
 | where each ran, on what branch | `state/<id>.meta` | `bin/reeve-status --all` |
 | what the household knows | `liege.md`, `manors/*.md` | session start |
 | retired knowledge | `archive.md` | never loaded, on purpose |

@@ -410,8 +410,9 @@ reeve_backend_hall_launch() {
   pane=$(_h_pane "$target")
   # `pane run`, then proof: the harness process in the pane's foreground. Enter
   # does not always take, silently, so submission is proven, and a retry only
-  # presses Enter again, never retypes. herdr.sh has the history.
-  _h pane run "$pane" "$cmdline" >/dev/null || return 1
+  # presses Enter again, never retypes. herdr.sh has the history. One leading
+  # space keeps the line out of the liege's shell history, as on herdr.
+  _h pane run "$pane" " $cmdline" >/dev/null || return 1
 
   want=$(_h_expected_bin "$cmdline") || return 0   # cannot prove it, do not block on it
   [ -n "$want" ] || return 0
