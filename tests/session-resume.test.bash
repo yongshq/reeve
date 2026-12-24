@@ -449,6 +449,23 @@ ck_has '3 claim refused: said' "$C" 'Name: claiming Aldric REFUSED'
 ck_eq '3 claim refused: no pool name' "$(cat "$REEVE_HOME/state/sessions/new-sid/name" 2>/dev/null)" ''
 ck_eq '3 claim refused: nothing adopted' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" old-sid
 ck_has '3 claim refused: logged' "$(cat "$REEVE_HOME/state/session-hooks.log")" 'refused'
+# The liege's "resume" after that /clear: a successor record alone is not the
+# reeve. Never "already resumed ... 0 errand(s)" over a hand still out.
+OUT=$(cd "$SCRATCH/work" && REEVE_SESSION=new-sid "$START" --resume 2>&1); RC=$?
+ck_eq '3 claim refused, then --resume: exit 0' "$RC" 0
+ck_not '3 claim refused, then --resume: never already resumed' "$OUT" 'already resumed'
+ck_has '3 claim refused, then --resume: says the name was not claimed' "$OUT" 'not resumed: this session was carried over from session old-sid by the /clear at'
+ck_has '3 claim refused, then --resume: ... why' "$OUT" 'the name Aldric was not claimed (Name: claiming Aldric REFUSED'
+ck_has "3 claim refused, then --resume: the old session's hand counted" "$OUT" "0 errand(s) in flight are this session's, 1 still session old-sid's"
+ck_has '3 claim refused, then --resume: what to run' "$OUT" 'run reeve-name claim Aldric, then reeve-adopt --mine'
+# Claimed, not yet adopted (adopt failed, or killed between the two).
+setup3 home3g3
+hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" >/dev/null 2>&1
+sed -i.bak 's/^session=new-sid/session=old-sid/' "$REEVE_HOME/state/e1.meta"; rm -f "$REEVE_HOME/state/e1.meta.bak"
+OUT=$(cd "$SCRATCH/work" && REEVE_SESSION=new-sid "$START" --resume 2>&1)
+ck_has '3 claimed, not adopted: already resumed' "$OUT" 'already resumed: this session is reeve Aldric, carried over from session old-sid'
+ck_has '3 claimed, not adopted: the old hand counted, adopt named' "$OUT" "0 errand(s) in flight are this session's, 1 still session old-sid's: run reeve-adopt --mine"
+ck_not '3 claimed, not adopted: never nothing more to take' "$OUT" 'nothing more to take'
 
 # Inside herdr: the pane's trail, not the directory's.
 fresh_home home3h
@@ -548,6 +565,17 @@ ck_has '3 past the budget: ... with the open items' "$OUT" "$OPEN34"
 ck_eq '3 past the budget: ... once' "$(ls "$REEVE_HOME/state/sessions/new-sid/carry.owed" 2>/dev/null)" ''
 OUT=$(prompt new-sid "let's continue Aldric" | "$ROUTE" 2>&1)
 ck_eq '3 past the budget: the next prompt gets nothing' "$OUT" ''
+# "resume" while that carry still runs: not yet resumed, never "0 errand(s)".
+setup3 home3slow3
+slow_errand
+printf '1\n' > "$REEVE_HOME/config/session-start-budget"
+hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" >/dev/null 2>&1
+OUT=$(cd "$SCRATCH/work" && REEVE_SESSION=new-sid "$START" --resume 2>&1); RC=$?
+ck_eq '3 carry still running, then --resume: exit 0' "$RC" 0
+ck_not '3 carry still running, then --resume: never already resumed' "$OUT" 'already resumed'
+ck_has '3 carry still running, then --resume: says so' "$OUT" 'not yet resumed: this session is taking reeve Aldric over, carried over from session old-sid by the /clear at'
+ck_has '3 carry still running, then --resume: where it lands' "$OUT" "$REEVE_HOME/state/sessions/new-sid/carry"
+i=0; while [ ! -f "$REEVE_HOME/state/sessions/new-sid/carry" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
 # Inside the budget the same slow start waits, and says it all.
 setup3 home3slow2
 slow_errand

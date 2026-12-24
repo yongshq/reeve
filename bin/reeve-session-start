@@ -543,14 +543,19 @@ came_after() {
   done
 }
 
-# already_carried   for --resume finding nothing to take: when this session is
-# already the reeve, one truthful line, else nothing and rc 1. Already the
-# reeve: some session's successor record names this one (its /clear, or an
-# earlier --resume, took that session's trail), or this session holds a name
-# and owns errands not yet finished. `carried`, written when the trail is
-# taken, says how; a take from before it existed says only when.
+# already_carried   for --resume finding nothing to take: when this session
+# took a reeve on, what stands, else nothing and rc 1. Taken: some session's
+# successor record names this one (its /clear, or an earlier --resume, took
+# that session's trail), or this session holds a name and owns errands not yet
+# finished. A successor record alone is not the reeve: only once this session
+# holds the old session's name is it "already resumed". Before that its carry
+# is still running (carry.pending), or the claim was refused or never made,
+# and it says so, with what to run. Errands in flight count this session's
+# and those still the old session's, never "0" over hands still out.
+# `carried`, written when the trail is taken, says how; a take from before it
+# existed says only when.
 already_carried() {
-  local s k old='' at=0 m how name n=0 i x st line when
+  local s k old='' at=0 m how name oname n=0 no=0 i x st own line when d first counts
   for s in "$REEVE_HOME_D"/state/sessions/*/successor; do
     [ -f "$s" ] || continue
     k=$(basename "$(dirname "$s")")
@@ -560,32 +565,47 @@ already_carried() {
     old=$k at=$m
   done
   name=$(session_name "$sid")
-  [ -n "$name" ] || { [ -z "$old" ] || name=$(session_name "$old"); }
   for x in "$REEVE_HOME_D"/state/*.meta; do
     [ -f "$x" ] || continue
     i=$(basename "$x" .meta)
-    [ "$(meta_get "$i" session '')" = "$sid" ] && [ -z "$(meta_get "$i" tornDown '')" ] || continue
+    own=$(meta_get "$i" session '')
+    [ "$own" = "$sid" ] || { [ -n "$old" ] && [ "$own" = "$old" ]; } || continue
+    [ -z "$(meta_get "$i" tornDown '')" ] || continue
     st=$(status_field "$i" state)
     case $st in done|failed) continue ;; esac
-    n=$((n + 1))
+    if [ "$own" = "$sid" ]; then n=$((n + 1)); else no=$((no + 1)); fi
   done
-  if [ -n "$old" ]; then
-    valid_reeve_name "$name" || return 1
-    how=$(sed -n "s/^$old //p" "$(session_dir "$sid")/carried" 2>/dev/null | head -n 1)
-    when=$(date -u -r "$at" +%H:%MZ 2>/dev/null || date -u -d "@$at" +%H:%MZ 2>/dev/null || printf '%s' "$at")
-    case $how in
-      clear)  line=", carried over from session $old by the /clear at $when" ;;
-      resume) line=", carried over from session $old by reeve-session-start --resume at $when" ;;
-      *)      line=", carried over from session $old at $when" ;;
-    esac
-  elif [ -n "$name" ] && [ "$n" -gt 0 ]; then
-    line=', already holding the name and its errands'
-  else
-    return 1
+  if [ -z "$old" ]; then
+    [ -n "$name" ] && [ "$n" -gt 0 ] || return 1
+    printf 'already resumed: this session is reeve %s, already holding the name and its errands; %s errand(s) in flight are this session'"'"'s. nothing more to take: start bin/reeve-sentry if no watch runs.\n' "$name" "$n"
+    return 0
   fi
-  printf 'already resumed: this session is reeve %s%s; %s errand(s) in flight are this session'"'"'s. nothing more to take: start bin/reeve-sentry if no watch runs.\n' "$name" "$line" "$n"
+  oname=$(session_name "$old")
+  valid_reeve_name "$oname" || return 1
+  d=$(session_dir "$sid")
+  how=$(sed -n "s/^$old //p" "$d/carried" 2>/dev/null | head -n 1)
+  when=$(date -u -r "$at" +%H:%MZ 2>/dev/null || date -u -d "@$at" +%H:%MZ 2>/dev/null || printf '%s' "$at")
+  case $how in
+    clear)  line="carried over from session $old by the /clear at $when" ;;
+    resume) line="carried over from session $old by reeve-session-start --resume at $when" ;;
+    *)      line="carried over from session $old at $when" ;;
+  esac
+  counts="$n errand(s) in flight are this session's, $no still session $old's"
+  if [ -f "$d/carry.pending" ] && [ ! -f "$d/carry" ]; then
+    printf 'not yet resumed: this session is taking reeve %s over, %s, and its name claim and reeve-adopt --mine are still running. their result lands in %s, and bin/reeve-sentry waits for it before it watches. %s.\n' \
+      "$oname" "$line" "$d/carry" "$counts"
+  elif [ "$name" != "$oname" ]; then
+    first=$(carry_name "$d/carry")
+    printf 'not resumed: this session was %s, but the name %s was not claimed%s. %s. run reeve-name claim %s, then reeve-adopt --mine; if the claim is refused, tell the liege.\n' \
+      "$line" "$oname" "${first:+ ($first)}" "$counts" "$oname"
+  elif [ "$no" -gt 0 ]; then
+    printf 'already resumed: this session is reeve %s, %s; %s: run reeve-adopt --mine to take them, then start bin/reeve-sentry if no watch runs.\n' \
+      "$name" "$line" "$counts"
+  else
+    printf 'already resumed: this session is reeve %s, %s; %s errand(s) in flight are this session'"'"'s. nothing more to take: start bin/reeve-sentry if no watch runs.\n' "$name" "$line" "$n"
+  fi
   # And what that take said, again: its context may never have arrived.
-  if [ -n "$old" ] && rest=$(carried_now "$old" "$name") && [ -n "$rest" ]; then
+  if rest=$(carried_now "$old" "$oname") && [ -n "$rest" ]; then
     printf '%s\n%s\n' "What that carry over said, as it stands now:" "$rest"
     owe ''
   fi

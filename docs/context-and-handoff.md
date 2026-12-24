@@ -166,8 +166,11 @@ the same budget, then watches regardless and says so on stderr), so a first watc
 watch: giving up is recorded in `carry.waited` beside it, so the watches after it neither wait nor
 say so again while that same carry stands. `reeve-session-start --resume` in a session that has
 already carried the reeve on (its own `/clear`, or an earlier `--resume`) finds no trail left,
-because it took it, and says `already resumed: this session is reeve <Name>, ...` with the errands
-in flight that are its own, never `nothing to resume`, then says again what that carry said: the
+because it took it, and says `already resumed: this session is reeve <Name>, ...` once this session
+holds the old one's name, counting the errands in flight that are its own and those still the old
+session's (`reeve-adopt --mine` named while any are). Before the name is held it says `not yet
+resumed` while the carry still runs, else `not resumed` with why the claim failed and the two
+commands to run; never `nothing to resume`, and never a bare successor record read as the reeve. Then says again what that carry said: the
 open items, the digest, and the name, errands and watch as they stand now.
 
 A start whose context never arrived is said again. The hook leaves `carry.owed` in the session's
