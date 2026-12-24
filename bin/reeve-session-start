@@ -489,7 +489,7 @@ carried_now() {
   [ -f "$d/open" ] || [ -f "$d/carried-context" ] || return 0
   if [ -f "$d/carry" ]; then
     nl=$(carry_name "$d/carry"); al=$(carry_errands "$d/carry")
-  elif [ -f "$d/carry.pending" ]; then
+  elif carry_running "$d" "$(num "$(config_get session-start-budget 20)" 20)"; then
     nl="Name and errands: reeve-name claim $2, then reeve-adopt --mine, are still finishing in the background. Their result lands in $d/carry: read it before saying anything about your name or errands. If it is still absent a minute from now, run reeve-name claim $2, then reeve-adopt --mine, yourself."
   else
     nl="Name and errands: reeve-name claim $2 and reeve-adopt --mine left no result, tell the liege, and see $REEVE_HOME_D/state/session-hooks.log."
@@ -549,11 +549,11 @@ came_after() {
 # that session's trail), or this session holds a name and owns errands not yet
 # finished. A successor record alone is not the reeve: only once this session
 # holds the old session's name is it "already resumed". Before that its carry
-# is still running (carry.pending), or the claim was refused or never made,
-# and it says so, with what to run. Errands in flight count this session's
-# and those still the old session's, never "0" over hands still out.
-# `carried`, written when the trail is taken, says how; a take from before it
-# existed says only when.
+# is still running (carry.pending, its pid alive), or the claim was refused,
+# never made or killed with its carry, and it says so, with what to run.
+# Errands in flight count this session's and those still the old session's,
+# never "0" over hands still out. `carried`, written when the trail is taken,
+# says how; a take from before it existed says only when.
 already_carried() {
   local s k old='' at=0 m how name oname n=0 no=0 i x st own line when d first counts
   for s in "$REEVE_HOME_D"/state/sessions/*/successor; do
@@ -591,7 +591,9 @@ already_carried() {
     *)      line="carried over from session $old at $when" ;;
   esac
   counts="$n errand(s) in flight are this session's, $no still session $old's"
-  if [ -f "$d/carry.pending" ] && [ ! -f "$d/carry" ]; then
+  # Under way by the sentry's own test (carry_running): a carry killed outright
+  # leaves carry.pending behind with a dead pid, and is not resumed, not running.
+  if carry_running "$d" "$(num "$(config_get session-start-budget 20)" 20)"; then
     printf 'not yet resumed: this session is taking reeve %s over, %s, and its name claim and reeve-adopt --mine are still running. their result lands in %s, and bin/reeve-sentry waits for it before it watches. %s.\n' \
       "$oname" "$line" "$d/carry" "$counts"
   elif [ "$name" != "$oname" ]; then
@@ -660,14 +662,22 @@ fi
 # bin/reeve-resume-route on the first prompt that finds it owed: the whole
 # context when the hook never answered in time, else the result of a carry
 # that outran the hook's budget, once it has landed. Silent when nothing is.
+#
+# Once per prompt as well as per session: the plugin's route and the clone's
+# both fire on one prompt in a session inside the clone, so the mark is taken
+# (renamed to carry.owed.taken.<pid>, which only one rename can do) before
+# anything is said. The copy that loses the rename says nothing. A carry not
+# yet landed puts the mark back, unless a newer one stands by then.
 if [ "$mode" = owed ]; then
   [ -z "${REEVE_HAND:-}" ] || exit 0
   sid=$(reeve_session)
   [ -n "$sid" ] || exit 0
   d=$(session_dir "$sid")
-  what=$(head -n 1 "$d/carry.owed" 2>/dev/null)
   old=$(sed -n '1s/ .*//p' "$d/carried" 2>/dev/null)
   [ -n "$old" ] || exit 0
+  taken="$d/carry.owed.taken.$$"
+  mv "$d/carry.owed" "$taken" 2>/dev/null || exit 0
+  what=$(head -n 1 "$taken" 2>/dev/null)
   name=$(session_name "$sid"); [ -n "$name" ] || name=$(session_name "$old")
   case $what in
     context)
@@ -676,11 +686,16 @@ if [ "$mode" = owed ]; then
       [ -n "$rest" ] && printf '%s\n' "$rest"
       if [ -f "$d/carry" ]; then owe ''; else owe carry; fi ;;
     carry)
-      [ -f "$d/carry" ] || exit 0
-      printf '%s\n' "Reeve resume: the name claim and reeve-adopt --mine, still finishing when this session started as reeve $name, have finished. Their result, and what the last session left open:"
-      cat "$d/carry"
-      owe '' ;;
+      if [ -f "$d/carry" ]; then
+        printf '%s\n' "Reeve resume: the name claim and reeve-adopt --mine, still finishing when this session started as reeve $name, have finished. Their result, and what the last session left open:"
+        cat "$d/carry"
+        owe ''
+      else
+        ln "$taken" "$d/carry.owed" 2>/dev/null
+      fi ;;
+    *) ln "$taken" "$d/carry.owed" 2>/dev/null ;;
   esac
+  rm -f "$taken" 2>/dev/null
   exit 0
 fi
 

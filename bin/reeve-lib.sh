@@ -137,6 +137,22 @@ watch_live_for() { # watch_live_for <session>
   marker_alive "$(marker_read "$(watch_marker "$1")")"
 }
 
+# Is a /clear's carry (reeve-session-start --carry) still under way for this
+# session record: carry.pending present and carry absent, with the carry's pid
+# alive, or with no pid yet inside <budget> seconds of the mark (the launch not
+# yet started, never one that never will). A carry killed outright leaves its
+# mark behind with a dead pid, and that is not under way. Shared by
+# bin/reeve-sentry, which waits on it, and reeve-session-start --resume.
+carry_running() { # carry_running <session dir> <budget>
+  local d=$1 pid m
+  [ -f "$d/carry.pending" ] && [ ! -f "$d/carry" ] || return 1
+  pid=$(head -n 1 "$d/carry.pending" 2>/dev/null | tr -cd '0-9')
+  [ -z "$pid" ] || { kill -0 "$pid" 2>/dev/null; return; }
+  m=$(file_mtime "$d/carry.pending") || return 1
+  case $m in ''|*[!0-9]*) return 1 ;; esac
+  [ $(( $(date +%s) - m )) -lt "${2:-20}" ]
+}
+
 # --- pending wakes ----------------------------------------------------------
 # A reeve is woken by bin/reeve-sentry and by nothing else, so a reeve that
 # dispatches and then sits idle has nothing watching on its behalf at all. What

@@ -491,19 +491,20 @@ claude harness each `/clear` gives it a new name: accepted, and a handoff carrie
 `/clear`, by themselves: name claimed, `reeve-adopt --mine` run, the truth about the watch (one from
 before follows you), the recent conversation, and ahead of it what the last reply left open,
 verbatim: its My side, Waiting on you and Next action. Those are yours still: your first reply
-restates them as its own Waiting on you and My side, unless the carried context shows one
-finished. Past `config/session-start-budget` the claim and the adopt may still be finishing; the
-context then says so and where their result lands (`state/sessions/<sid>/carry`, the open items
-with it), and `reeve-sentry` waits for it before it watches. A context that never arrived, or a
-result that landed late, comes with the liege's first message after it. After an exit,
-only `<Name> was here, say resume to pick up`, also for a pane whose last reeve left no trail, and
-only to the session that came straight after it, inside `config/resume-window`; on the liege's
-resume, which a bare `resume` or `continue` (or `let's continue <Name>`) is routed to only in the
-session that got that offer, `reeve-session-start --resume` does the same, open items included. A pane reeve still alive by its heartbeat is offered
-too, as its crash restart, the offer saying it goes through only once that session is gone: until
-then `--resume` refuses. Left untaken past that window by its statusline heartbeat (the gauge's
-`seen`; without the gauge, never), such a session was not the restart, and the next one is not
-offered. Do the steps above they did not. A handoff stays for long breaks and other harnesses.
+restates them as its own Waiting on you and My side, unless the carried context shows one finished.
+Past `config/session-start-budget` the claim and the adopt may still be finishing; the context then
+says so and where their result lands (`state/sessions/<sid>/carry`, the open items with it), and
+`reeve-sentry` waits for it before it watches. A context that never arrived, or a result that landed
+late, comes with the liege's first message after it. After an exit, only `<Name> was here, say
+resume to pick up`, also for a pane whose last reeve left no trail, and only to the session that
+came straight after it, inside `config/resume-window`; on the liege's resume, which a bare `resume`
+or `continue` (or `let's continue <Name>`) is routed to only in the session that got that offer,
+`reeve-session-start --resume` does the same, open items included. A pane reeve still alive by its
+heartbeat is offered too, as its crash restart, the offer saying it goes through only once that
+session is gone: until then `--resume` refuses. Left untaken past that window by its statusline
+heartbeat (the gauge's `seen`; without the gauge, never), such a session was not the restart, and
+the next one is not offered. Do the steps above they did not. A handoff stays for long breaks and
+other harnesses.
 
 If a file is absent, that means absent, not empty: `liege.md` absent means you have learned nothing
 about the liege yet, and `manors.md` absent means rebuild it with `bin/reeve-survey`.

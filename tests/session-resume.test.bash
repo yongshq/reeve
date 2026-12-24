@@ -576,6 +576,28 @@ ck_not '3 carry still running, then --resume: never already resumed' "$OUT" 'alr
 ck_has '3 carry still running, then --resume: says so' "$OUT" 'not yet resumed: this session is taking reeve Aldric over, carried over from session old-sid by the /clear at'
 ck_has '3 carry still running, then --resume: where it lands' "$OUT" "$REEVE_HOME/state/sessions/new-sid/carry"
 i=0; while [ ! -f "$REEVE_HOME/state/sessions/new-sid/carry" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+# A carry killed outright: its carry.pending left behind with a dead pid, no
+# carry, the name never claimed. Not "still running", which it never will be:
+# not resumed, and what to run.
+D3="$REEVE_HOME/state/sessions/new-sid"
+i=0; while [ ! -f "$D3/carry" ] && [ "$i" -lt 300 ]; do sleep 0.2; i=$((i + 1)); done
+i=0; while [ -f "$D3/carry.pending" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+rm -f "$D3/carry" "$D3/name"
+sleep 0 & p=$!; wait "$p"
+printf '%s\n' "$p" > "$D3/carry.pending"
+OUT=$(cd "$SCRATCH/work" && REEVE_SESSION=new-sid "$START" --resume 2>&1); RC=$?
+ck_eq '3 a dead carry, then --resume: exit 0' "$RC" 0
+ck_not '3 a dead carry, then --resume: never not yet resumed' "$OUT" 'not yet resumed'
+ck_not '3 a dead carry, then --resume: never still running' "$OUT" 'are still running'
+ck_not '3 a dead carry, then --resume: never still finishing' "$OUT" 'are still finishing in the background'
+ck_has '3 a dead carry, then --resume: not resumed' "$OUT" 'not resumed: this session was carried over from session old-sid by the /clear at'
+ck_has '3 a dead carry, then --resume: what to run' "$OUT" 'run reeve-name claim Aldric, then reeve-adopt --mine'
+# A live one, its pid this test's own: still running, as before.
+sleep 30 & live=$!
+printf '%s\n' "$live" > "$D3/carry.pending"
+OUT=$(cd "$SCRATCH/work" && REEVE_SESSION=new-sid "$START" --resume 2>&1)
+ck_has '3 a live carry, then --resume: not yet resumed' "$OUT" 'not yet resumed: this session is taking reeve Aldric over'
+kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
 # Inside the budget the same slow start waits, and says it all.
 setup3 home3slow2
 slow_errand
@@ -761,6 +783,41 @@ ck_eq '3e another session: nothing' "$OUT" ''
 printf 'context\n' > "$REEVE_HOME/state/sessions/new-sid/carry.owed"
 OUT=$(prompt new-sid hi | REEVE_HAND=x "$ROUTE" 2>&1)
 ck_eq '3e a hand: nothing' "$OUT" ''
+
+# Two copies of the route on one prompt, the plugin's and the clone's, in a
+# session inside the clone: what is owed is said once, by one of them.
+setup3 home3e6
+hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" >/dev/null 2>&1
+D6="$REEVE_HOME/state/sessions/new-sid"
+# Under load the hook may outrun its budget: these cases start from a landed carry.
+i=0; while [ ! -f "$D6/carry" ] && [ "$i" -lt 300 ]; do sleep 0.2; i=$((i + 1)); done
+i=0; while [ -f "$D6/carry.pending" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+prompt new-sid "let's continue Aldric" > "$SCRATCH/in6"
+two_routes() {
+  "$ROUTE" < "$SCRATCH/in6" > "$SCRATCH/r1" 2>&1 & r1=$!
+  "$ROUTE" < "$SCRATCH/in6" > "$SCRATCH/r2" 2>&1 & r2=$!
+  wait "$r1" "$r2"
+}
+printf 'context\n' > "$D6/carry.owed"
+two_routes
+ck_eq '3e two routes, owed the context: said once' "$(cat "$SCRATCH/r1" "$SCRATCH/r2" | grep -c 'never reached this session')" 1
+ck_eq '3e two routes, owed the context: the open items once' "$(cat "$SCRATCH/r1" "$SCRATCH/r2" | grep -c 'MYSIDE-34')" 1
+ck_eq '3e two routes, owed the context: nothing owed after' "$(ls "$D6/carry.owed" 2>/dev/null)" ''
+ck_eq '3e two routes: no claim left behind' "$(ls "$D6" | grep -c '^carry\.owed\.')" 0
+printf 'carry\n' > "$D6/carry.owed"
+two_routes
+ck_eq '3e two routes, owed the carry: said once' "$(cat "$SCRATCH/r1" "$SCRATCH/r2" | grep -c 'have finished')" 1
+ck_eq '3e two routes, owed the carry: nothing owed after' "$(ls "$D6/carry.owed" 2>/dev/null)" ''
+# A carry not landed yet: neither says anything, and it stays owed.
+mv "$D6/carry" "$D6/carry.kept"
+printf 'carry\n' > "$D6/carry.owed"
+two_routes
+ck_eq '3e two routes, the carry not landed: nothing said' "$(cat "$SCRATCH/r1" "$SCRATCH/r2")" ''
+ck_eq '3e two routes, the carry not landed: still owed' "$(cat "$D6/carry.owed" 2>/dev/null)" carry
+ck_eq '3e two routes, the carry not landed: no claim left behind' "$(ls "$D6" | grep -c '^carry\.owed\.')" 0
+mv "$D6/carry.kept" "$D6/carry"
+OUT=$(prompt new-sid continue | "$ROUTE" 2>&1)
+ck_has '3e ... then it lands, and the next prompt gets it' "$OUT" 'have finished'
 
 # Today's shape (2026-12-24): some 530 records, 14 finished errands of the old
 # session and 3 in flight, each a slow relabel, and a transcript of 5MB. The

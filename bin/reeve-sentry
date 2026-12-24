@@ -270,19 +270,11 @@ follow_successor() {
 #
 # Under way: state/sessions/<sid>/carry.pending present and carry absent, with
 # the carry's pid alive, or with no pid yet inside the budget of the mark (the
-# launch not yet started, never one that never will).
+# launch not yet started, never one that never will): carry_running, in
+# bin/reeve-lib.sh, the same test reeve-session-start --resume reads it by.
 CARRY_BUDGET=$(config_get session-start-budget 20)
 case $CARRY_BUDGET in ''|*[!0-9]*) CARRY_BUDGET=20 ;; esac
 carry_waited=''
-carry_running() { # carry_running <session dir>
-  local d=$1 pid m
-  [ -f "$d/carry.pending" ] && [ ! -f "$d/carry" ] || return 1
-  pid=$(head -n 1 "$d/carry.pending" 2>/dev/null | tr -cd '0-9')
-  [ -z "$pid" ] || { kill -0 "$pid" 2>/dev/null; return; }
-  m=$(file_mtime "$d/carry.pending") || return 1
-  case $m in ''|*[!0-9]*) return 1 ;; esac
-  [ $(( $(date +%s) - m )) -lt "$CARRY_BUDGET" ]
-}
 # carry_mark <session dir>   which carry.pending stands: its pid line and mtime
 carry_mark() {
   printf '%s:%s\n' "$(head -n 1 "$1/carry.pending" 2>/dev/null | tr -cd '0-9')" "$(file_mtime "$1/carry.pending")"
@@ -293,11 +285,11 @@ carry_wait() {
   [ "$carry_waited" != "$MY_SESSION" ] || return 0
   carry_waited=$MY_SESSION
   d=$(session_dir "$MY_SESSION")
-  carry_running "$d" || return 0
+  carry_running "$d" "$CARRY_BUDGET" || return 0
   mark=$(carry_mark "$d")
   [ "$(head -n 1 "$d/carry.waited" 2>/dev/null)" != "$mark" ] || return 0
   t0=$(date +%s)
-  while carry_running "$d"; do
+  while carry_running "$d" "$CARRY_BUDGET"; do
     if [ $(( $(date +%s) - t0 )) -ge "$CARRY_BUDGET" ]; then
       printf '%s\n' "$(carry_mark "$d")" > "$d/carry.waited" 2>/dev/null || :
       printf 'reeve-sentry: this session'"'"'s name claim and reeve-adopt --mine (%s) still running after %ss, watching without waiting further\n' \
