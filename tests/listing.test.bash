@@ -24,6 +24,9 @@
 #  10. against the real sentry: a watch that wakes, exits and starts again over
 #      the same silence, screen or dialog raises the flag with the same since;
 #      a new one raises it with a new since
+#  11. a quiet reeve with no errand: dropped once its heartbeat is past
+#      session-stale, listed live while the documented gauge, run by its timer,
+#      keeps it fresh, and gone again past session-stale once nothing runs it
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf 'ok    %s\n' "$1"; }
@@ -423,6 +426,43 @@ printf 'working\n' > "$STUB_ATTN"; watch 2300
 printf 'waiting\n' > "$STUB_ATTN"; watch 2400; watch 2490
 has "10 waiting: a new dialog wakes again"                   "$OUT" 'r-1 is waiting'
 eq  "10 waiting: with a new since"                           "$(at 2490)" "$((NOW + 2400)) null null"
+
+echo "--- 11. a quiet reeve, kept listed by the gauge's timer ---"
+# A reeve with no errand in flight is listed only while live. Its heartbeat is
+# the `seen` the statusline gauge writes, and a statusline re-runs only on
+# events unless statusLine.refreshInterval sets a timer. The gauge here is the
+# one docs/context-and-handoff.md tells the liege to install, run as its timer
+# would run it while the session sits idle; once the session ends nothing runs
+# it, and the reeve drops out at session-stale exactly as before.
+GAUGE=$(awk '/^if \[ -n "\$ctx_pct" \]/ { on = 1 } on { print } on && /^fi$/ { exit }' \
+          "$ROOT/docs/context-and-handoff.md")
+if [ -z "$GAUGE" ]; then
+  bad "11 the gauge found in docs/context-and-handoff.md"
+elif ! command -v jq >/dev/null 2>&1; then
+  echo "skip  11: no jq, which the gauge reads its input with"
+else
+  H4="$SCRATCH/quiet"; mkdir -p "$H4/state/sessions/s-h" "$H4/config"
+  printf 'Hugh\n' > "$H4/state/sessions/s-h/name"
+  ROW='{"name":"Hugh","session":{"backend":"herdr","name":null,"pane_id":null},"live":true}'
+  # tick   one run of the gauge for session s-h, as the statusline runs it
+  tick() { env -u REEVE_NOW REEVE_HOME="$H4" input='{"session_id":"s-h"}' ctx_pct=12 bash -c "$GAUGE"; }
+  seen4() { tr -dc '0-9' < "$H4/state/sessions/s-h/seen"; }
+  # LQ <epoch>   the listing of that home at that time
+  LQ() { REEVE_NOW=$1 "$ROOT/bin/reeve-listing" --home "$H4"; }
+  real=$(date +%s)
+  # Its last turn an hour ago: the statusline ran then, and with no timer not since.
+  printf '%s\n' "$((real - 3600))" > "$H4/state/sessions/s-h/seen"
+  nas "11 no timer: a reeve quiet an hour, no errand, drops out" "$(LQ "$real")" '"name":"Hugh"'
+  tick; t=$(seen4)
+  if [ -n "$t" ] && [ $(( $(date +%s) - t )) -le 5 ]; then ok "11 the timer's run writes a fresh seen"
+  else bad "11 the timer's run writes a fresh seen" "seen [$t]"; fi
+  has "11 so the same quiet reeve, its session open, is listed live" "$(LQ "$t")" "$ROW"
+  has "11 and still at session-stale after the last run"      "$(LQ $((t + 900)))" "$ROW"
+  nas "11 its session ended, no run since: gone past session-stale" "$(LQ $((t + 901)))" '"name":"Hugh"'
+  printf '1200\n' > "$H4/config/session-stale"
+  has "11 session-stale from config, unchanged"               "$(LQ $((t + 1200)))" "$ROW"
+  nas "11 and past it, gone"                                  "$(LQ $((t + 1201)))" '"name":"Hugh"'
+fi
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

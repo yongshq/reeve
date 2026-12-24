@@ -35,7 +35,13 @@
 #              an errand in flight, so a hand still nests under a reeve that is
 #              gone. One row per name, a live one first
 #   live       its heartbeat inside config/session-stale, and no successor
-#              record says another session took over from it
+#              record says another session took over from it. The heartbeat
+#              is `seen`, which the statusline gauge writes: on a timer while
+#              the session is open, idle or not, given statusLine's
+#              refreshInterval inside session-stale (reeve-doctor checks), and
+#              never once it ends or crashes. Without that timer it is written
+#              only on activity, so a reeve quiet past session-stale with no
+#              errand in flight drops out until its next turn
 #   errands    each record that was dispatched and is not torn down, a finished
 #              one included until its cleanup
 #   hand_state the reconciled state, bin/reeve-lib.sh's status_reconcile:

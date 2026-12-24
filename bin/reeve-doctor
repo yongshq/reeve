@@ -129,6 +129,61 @@ if [ -d "$REEVE_HOME_D/state/sessions" ]; then
   fi
   [ -n "$others" ] && printf '  alongside %s\n' "$others"
 fi
+# The heartbeat that keeps a quiet reeve live. The statusline gauge writes it,
+# and Claude Code re-runs a statusline only on events (a message, a mode
+# change) unless statusLine.refreshInterval sets a timer. Without one, a reeve
+# waiting on the liege reads gone once session-stale passes: it drops out of
+# reeve-listing and out of a multiplexer's reeves, until its next turn. With
+# one inside session-stale, `seen` stays fresh while the session is open and
+# stops the moment it ends or crashes, which is the signal session_state reads.
+# Read from the user settings, where the gauge is installed.
+if command -v claude >/dev/null 2>&1; then
+  cset="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+  hstale=$(config_get session-stale 900)
+  case $hstale in ''|*[!0-9]*) hstale=900 ;; esac
+  hb=unchecked
+  command -v python3 >/dev/null 2>&1 && { hb=$(python3 -I -c '
+import json, sys
+try:
+    s = json.load(open(sys.argv[1]))
+except FileNotFoundError:
+    print("none"); sys.exit()
+except Exception:
+    print("unreadable"); sys.exit()
+sl = s.get("statusLine") if isinstance(s, dict) else None
+if not isinstance(sl, dict) or not sl.get("command"):
+    print("none"); sys.exit()
+r = sl.get("refreshInterval")
+ok = isinstance(r, (int, float)) and not isinstance(r, bool) and r >= 1
+print("every %d" % int(r) if ok else "unset")
+' "$cset" 2>/dev/null) || hb=unreadable; }
+  case $hb in
+    'every '*)
+      n=${hb#every }
+      if [ "$n" -lt "$hstale" ]; then
+        printf '  heartbeat  statusline re-run every %ss while idle, inside session-stale (%ss)\n' "$n" "$hstale"
+      else
+        printf '  heartbeat  statusline re-run every %ss, not inside session-stale (%ss): a quiet\n' "$n" "$hstale"
+        printf '             reeve reads gone between runs. Set statusLine.refreshInterval lower in %s\n' "$cset"
+        WARN=$((WARN+1))
+      fi ;;
+    unset)
+      printf '  heartbeat  statusline has no refreshInterval (%s): a reeve quiet past\n' "$cset"
+      printf '             session-stale (%ss) reads gone and drops out of reeve-listing\n' "$hstale"
+      printf '             fix it once: add "refreshInterval": 60 to statusLine there\n'
+      WARN=$((WARN+1)) ;;
+    none)
+      printf '  heartbeat  no statusline in %s, so no gauge: a reeve reads live only\n' "$cset"
+      printf '             while its commands run. Install the gauge (docs/context-and-handoff.md)\n'
+      printf '             with "refreshInterval": 60 in statusLine\n'
+      WARN=$((WARN+1)) ;;
+    unreadable)
+      printf '  heartbeat  could not read %s, so whether a quiet reeve stays live is unknown\n' "$cset"
+      WARN=$((WARN+1)) ;;
+    *)
+      printf '  heartbeat  not checked: python3 missing\n' ;;
+  esac
+fi
 # Counted here rather than read out of reeve-status's output: that output is
 # prose for a human, and its "no orphaned errands" line starts with a letter
 # like every table row does, so counting rows by their shape counted the

@@ -603,7 +603,9 @@ session_dir() { printf '%s/state/sessions/%s\n' "$REEVE_HOME_D" "$1"; }
 #
 # Called from the commands that mean a reeve is actually working (brief, status,
 # adopt, doctor) and from the sentry's poll loop, plus the statusline gauge,
-# which is the one writer that keeps saying so while a session sits idle.
+# which is the one writer that keeps saying so while a session sits idle: only
+# given statusLine.refreshInterval inside session-stale, since Claude Code
+# otherwise re-runs a statusline on events alone. reeve-doctor checks it.
 # NOT called on sourcing this file: reeve-dispatch promises a --dry-run changes
 # nothing, and a heartbeat written by merely loading the library would break
 # that promise from underneath it.
