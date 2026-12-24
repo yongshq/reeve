@@ -148,7 +148,16 @@ bin/reeve-handoff list [manor]
 Handoffs live in `$REEVE_HOME/handoffs/`, deliberately separate from `~/.claude/handoffs/` so
 reeve's household records do not mix with the liege's own.
 
-On the claude harness a handoff is not needed to come back in the same pane. The session that comes
+On the claude harness a handoff is not needed to come back in the same pane. After `/clear` the
+hook carries the reeve on by itself: name claimed, `reeve-adopt --mine` run, the watch and the recent
+conversation in its context. The claim and the adopt run in a process of their own, and the hook
+waits for them only until `config/session-start-budget` (default 20s), inside Claude Code's 30s hook
+timeout. Past it they may still be finishing: the context says so and names where their result
+lands, `state/sessions/<sid>/carry`, and `bin/reeve-sentry` waits for it before it watches (up to
+the same budget, then watches regardless and says so on stderr), so a first watch never reads
+`nothing in flight` over errands about to become its own.
+
+After an exit, the session that comes
 straight after a reeve there is offered it (`<Name> was here, say resume to pick up`), and a bare
 `resume` in that session is routed to `reeve-session-start --resume`. A reeve killed or crashed
 leaves no trail, so its pane's record stands in for one. Inside `config/session-stale` of its last

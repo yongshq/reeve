@@ -253,6 +253,48 @@ follow_successor() {
   return 0
 }
 
+# A /clear whose hook outran its budget hands the name claim and reeve-adopt
+# --mine to a carry in the background (bin/reeve-session-start), and the reeve's
+# first turn starts this watch, often before that adopt has made the orphans
+# this session's. Watching then finds none of its own and says `nothing in
+# flight` over errands about to become its own. So a watch waits on its own
+# session's carry while one is under way, once per session it watches as and
+# never longer than config/session-start-budget, then watches regardless and
+# says so on stderr, the stdout line staying the one reason line.
+#
+# Under way: state/sessions/<sid>/carry.pending present and carry absent, with
+# the carry's pid alive, or with no pid yet inside the budget of the mark (the
+# launch not yet started, never one that never will).
+CARRY_BUDGET=$(config_get session-start-budget 20)
+case $CARRY_BUDGET in ''|*[!0-9]*) CARRY_BUDGET=20 ;; esac
+carry_waited=''
+carry_running() { # carry_running <session dir>
+  local d=$1 pid m
+  [ -f "$d/carry.pending" ] && [ ! -f "$d/carry" ] || return 1
+  pid=$(head -n 1 "$d/carry.pending" 2>/dev/null | tr -cd '0-9')
+  [ -z "$pid" ] || { kill -0 "$pid" 2>/dev/null; return; }
+  m=$(file_mtime "$d/carry.pending") || return 1
+  case $m in ''|*[!0-9]*) return 1 ;; esac
+  [ $(( $(date +%s) - m )) -lt "$CARRY_BUDGET" ]
+}
+carry_wait() {
+  local d t0
+  [ "$caretaker" != yes ] && [ -n "$MY_SESSION" ] || return 0
+  [ "$carry_waited" != "$MY_SESSION" ] || return 0
+  carry_waited=$MY_SESSION
+  d=$(session_dir "$MY_SESSION")
+  t0=$(date +%s)
+  while carry_running "$d"; do
+    if [ $(( $(date +%s) - t0 )) -ge "$CARRY_BUDGET" ]; then
+      printf 'reeve-sentry: this session'"'"'s name claim and reeve-adopt --mine (%s) still running after %ss, watching without waiting further\n' \
+        "$d/carry" "$CARRY_BUDGET" >&2
+      return 0
+    fi
+    sleep 0.2
+  done
+  return 0
+}
+
 if [ "$caretaker" = yes ]; then
   lock_take || exit 0
   # EXIT and TERM only. A caretaker is started detached from a non-interactive
@@ -946,6 +988,7 @@ while :; do
   else
     follow_successor || :
     watch_publish || :
+    carry_wait
     # Keep this session's own heartbeat fresh. Sourcing reeve-lib.sh stamped it
     # once, but a watch runs for minutes without calling another tool, and a
     # session that goes stale while it is still watching is one whose errands a

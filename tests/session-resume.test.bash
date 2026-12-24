@@ -464,6 +464,47 @@ slow_errand
 C=$(ctx_of "$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" 2>&1)")
 ck_has '3 slow, inside the budget: adoption said' "$C" "errand 'e1' adopted"
 ck_has '3 slow, inside the budget: done, not repeated' "$C" 'already did'
+# The reeve's first watch, started while that carry still runs: it waits for
+# the carry, then watches the errand the carry adopted, never `nothing in
+# flight` over an orphan of its own name about to become its own. The name
+# claim is what is slow here (its workspace label), so the adoption has not
+# begun when the hook answers.
+sed 's/_stub_/_slowgrp_/' "$STUB/backends/stub.sh" > "$STUB/backends/slowgrp.sh"
+printf 'reeve_backend_slowgrp_ensure_group() { sleep 3; return 1; }\n' >> "$STUB/backends/slowgrp.sh"
+setup3 home3race
+printf 'slowgrp\n' > "$REEVE_HOME/config/backend"
+printf '1\n' > "$REEVE_HOME/config/session-start-budget"
+C=$(ctx_of "$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | HERDR_ENV=1 "$START" 2>/dev/null)")
+ck_eq '3 race: not adopted yet when the hook answers' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" old-sid
+ck_has '3 race: the late context says the watch waits' "$C" 'bin/reeve-sentry waits for it'
+ck_eq '3 race: the carry marked pending' "$([ -f "$REEVE_HOME/state/sessions/new-sid/carry.pending" ] && [ ! -f "$REEVE_HOME/state/sessions/new-sid/carry" ] && echo yes)" yes
+printf '15\n' > "$REEVE_HOME/config/session-start-budget"
+OUT=$(REEVE_SESSION=new-sid "$ROOT/bin/reeve-sentry" --once --poll 1 2>"$SCRATCH/err"); RC=$?
+ck_eq '3 race: the watch waited and watches' "$RC" 4
+ck_has '3 race: ... the adopted errand' "$OUT" 'quiet: 1 errand(s) working'
+ck_not '3 race: ... never nothing in flight' "$OUT" 'nothing in flight'
+ck_eq '3 race: ... nothing on stderr' "$(cat "$SCRATCH/err")" ''
+ck_eq '3 race: the pending mark gone with the carry' "$([ -f "$REEVE_HOME/state/sessions/new-sid/carry.pending" ] && echo yes)" ''
+# Past its budget the watch goes on without the carry, and says so on stderr.
+setup3 home3race2
+printf 'slowgrp\n' > "$REEVE_HOME/config/backend"
+printf '1\n' > "$REEVE_HOME/config/session-start-budget"
+hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | HERDR_ENV=1 "$START" >/dev/null 2>&1
+OUT=$(REEVE_SESSION=new-sid "$ROOT/bin/reeve-sentry" --once --poll 1 2>"$SCRATCH/err"); RC=$?
+ck_eq '3 race past the budget: watches without it' "$RC" 3
+ck_has '3 race past the budget: said on stderr' "$(cat "$SCRATCH/err")" 'still running after 1s, watching without waiting further'
+i=0; while [ ! -f "$REEVE_HOME/state/sessions/new-sid/carry" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+# A carry killed outright leaves its mark behind: its pid is gone, so no wait.
+rm -f "$REEVE_HOME/state/sessions/new-sid/carry"
+sleep 0 & p=$!; wait "$p"
+printf '%s\n' "$p" > "$REEVE_HOME/state/sessions/new-sid/carry.pending"
+printf '15\n' > "$REEVE_HOME/config/session-start-budget"
+t0=$(date +%s)
+OUT=$(REEVE_SESSION=new-sid "$ROOT/bin/reeve-sentry" --once --poll 1 2>"$SCRATCH/err"); RC=$?
+t1=$(date +%s)
+if [ $((t1 - t0)) -le 3 ]; then ok "3 a dead carry's mark: no wait ($((t1 - t0))s)"
+else bad '3 a dead carry'"'"'s mark: no wait' "$((t1 - t0))s"; fi
+ck_eq '3 a dead carry'"'"'s mark: nothing on stderr' "$(cat "$SCRATCH/err")" ''
 
 echo '--- 3b. after anything but /clear: an offer ---'
 # ended_ago <seconds>: the trail, and the old session's last heartbeat with it

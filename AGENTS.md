@@ -489,7 +489,9 @@ claude harness each `/clear` gives it a new name: accepted, and a handoff carrie
 
 **On the claude harness**, hooks carry the last reeve of this pane (else directory) on. After
 `/clear`, by themselves: name claimed, `reeve-adopt --mine` run, the truth about the watch (one from
-before follows you), the recent conversation. After an exit, only `<Name> was here, say resume to
+before follows you), the recent conversation. Past `config/session-start-budget` the claim and the
+adopt may still be finishing; the context then says so and where their result lands
+(`state/sessions/<sid>/carry`), and `reeve-sentry` waits for it before it watches. After an exit, only `<Name> was here, say resume to
 pick up`, also for a pane whose last reeve left no trail, and only to the session that came
 straight after it, inside `config/resume-window`; on the liege's resume, which a bare `resume` is
 routed to only in the session that got that offer, `reeve-session-start --resume` does the same.

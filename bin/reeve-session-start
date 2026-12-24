@@ -90,6 +90,7 @@
 # So the hook runs them in a process of their own and waits only until
 # config/session-start-budget (default 20s since the hook began). Past it they
 # finish in the background, and the context says where their result lands.
+# While they run, <carry>.pending stands, and bin/reeve-sentry waits on it.
 #
 # The hook's words go back as SessionStart additionalContext, never to the
 # screen, save the offer's one line, which is its systemMessage. --resume prints
@@ -362,6 +363,12 @@ came_after() {
 if [ "$mode" = carry ]; then
   old=${2:-} name=${3:-} same=${4:-} out=${5:-}
   sid=$(reeve_session)
+  # <out>.pending says a carry is under way, for bin/reeve-sentry, which waits
+  # on it rather than watch before the errands are this session's. Its pid,
+  # this process's own (execv kept the one the hook started), lets the sentry
+  # tell a carry still running from one killed outright, and the trap takes
+  # the marker away however this ends, the result written or not.
+  [ -n "$out" ] && { printf '%s\n' "$$" > "$out.pending" 2>/dev/null; trap 'rm -f "$out.pending"' EXIT; }
   [ -n "$sid" ] && [ -n "$name" ] && [ -n "$out" ] || exit 1
   # 2. The name.
   if [ "$(session_name "$sid")" = "$name" ]; then
@@ -602,8 +609,11 @@ fi
 # the hook if it must, and waits for them only until config/session-start-budget
 # (default 20s, counted from the hook's start) has gone. --resume, run by the
 # reeve itself, has no such timeout and simply waits.
+# carry.pending marks it under way from before it starts, so bin/reeve-sentry
+# never reads a gap between the launch and the carry's own first line.
 carry="$d/carry"
 rm -f "$carry" 2>/dev/null
+: > "$carry.pending" 2>/dev/null || log "could not mark $carry pending"
 if [ "$mode" = hook ]; then
   python3 -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' \
     "$BIN/reeve-session-start" --carry "$old" "$name" "$same" "$carry" </dev/null >/dev/null 2>&1 &
@@ -659,7 +669,7 @@ if [ -f "$carry" ]; then
 elif [ "$mode" = hook ]; then
   late=yes
   log "the name claim and reeve-adopt --mine outran the ${budget}s budget, still finishing in the background"
-  name_line="Name and errands: reeve-name claim $name, then reeve-adopt --mine, were still running when this hook's ${budget}s budget ran out, and finish in the background. Their result lands in $carry: read it before saying anything about your name or errands. If it is still absent a minute from now, run reeve-name claim $name, then reeve-adopt --mine, yourself."
+  name_line="Name and errands: reeve-name claim $name, then reeve-adopt --mine, were still running when this hook's ${budget}s budget ran out, and finish in the background. Their result lands in $carry: read it before saying anything about your name or errands. bin/reeve-sentry waits for it before it watches, up to ${budget}s, so start the watch as usual. If it is still absent a minute from now, run reeve-name claim $name, then reeve-adopt --mine, yourself."
 else
   late=failed
   log "the name claim and reeve-adopt --mine left no result"
