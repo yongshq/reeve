@@ -96,7 +96,9 @@
 # screen, save the offer's one line, which is its systemMessage. --resume prints
 # them. Anything that fails is one line in $REEVE_HOME/state/session-hooks.log.
 #
-# Exit: always 0 as a hook. --resume: 0 taken, 1 nothing to take here.
+# Exit: always 0 as a hook. --resume: 0 taken, or already taken by this very
+# session (its /clear, or an earlier --resume: `already resumed: ...`), 1
+# nothing to take here.
 # --check: 0 routable, 1 not, silent.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/reeve-lib.sh"
@@ -356,6 +358,49 @@ came_after() {
   done
 }
 
+# already_carried   for --resume finding nothing to take: when this session is
+# already the reeve, one truthful line, else nothing and rc 1. Already the
+# reeve: some session's successor record names this one (its /clear, or an
+# earlier --resume, took that session's trail), or this session holds a name
+# and owns errands not yet finished. `carried`, written when the trail is
+# taken, says how; a take from before it existed says only when.
+already_carried() {
+  local s k old='' at=0 m how name n=0 i x st line when
+  for s in "$REEVE_HOME_D"/state/sessions/*/successor; do
+    [ -f "$s" ] || continue
+    k=$(basename "$(dirname "$s")")
+    [ "$k" != "$sid" ] && [ "$(successor_of "$k")" = "$sid" ] || continue
+    m=$(num "$(file_mtime "$s")" 0)
+    [ -n "$old" ] && [ "$m" -le "$at" ] && continue
+    old=$k at=$m
+  done
+  name=$(session_name "$sid")
+  [ -n "$name" ] || { [ -z "$old" ] || name=$(session_name "$old"); }
+  for x in "$REEVE_HOME_D"/state/*.meta; do
+    [ -f "$x" ] || continue
+    i=$(basename "$x" .meta)
+    [ "$(meta_get "$i" session '')" = "$sid" ] && [ -z "$(meta_get "$i" tornDown '')" ] || continue
+    st=$(status_field "$i" state)
+    case $st in done|failed) continue ;; esac
+    n=$((n + 1))
+  done
+  if [ -n "$old" ]; then
+    valid_reeve_name "$name" || return 1
+    how=$(sed -n "s/^$old //p" "$(session_dir "$sid")/carried" 2>/dev/null | head -n 1)
+    when=$(date -u -r "$at" +%H:%MZ 2>/dev/null || date -u -d "@$at" +%H:%MZ 2>/dev/null || printf '%s' "$at")
+    case $how in
+      clear)  line=", carried over from session $old by the /clear at $when" ;;
+      resume) line=", carried over from session $old by reeve-session-start --resume at $when" ;;
+      *)      line=", carried over from session $old at $when" ;;
+    esac
+  elif [ -n "$name" ] && [ "$n" -gt 0 ]; then
+    line=', already holding the name and its errands'
+  else
+    return 1
+  fi
+  printf 'already resumed: this session is reeve %s%s; %s errand(s) in flight are this session'"'"'s. nothing more to take: start bin/reeve-sentry if no watch runs.\n' "$name" "$line" "$n"
+}
+
 # Steps 2 and 3, the name and the errands: the slow part, a backend call per
 # workspace label and per hand relabelled, so the hook runs it as its own
 # process (--carry) under a time budget. Its two results, the Name line then
@@ -450,6 +495,13 @@ else
   source=--$mode cwd=$rdir
   f=$(trail_here "$cwd") pred=''
   [ -n "$f" ] || pred=$(pred_here "$sid")
+  # This session already carried the reeve on (its own /clear took the trail,
+  # or an earlier --resume did): no trail is left because this session took
+  # it, so "nothing to resume" would read as the reeve and its hands gone.
+  if [ -z "$f$pred" ] && [ "$mode" = resume ] && line=$(already_carried); then
+    printf '%s\n' "$line"
+    exit 0
+  fi
   [ -n "$f$pred" ] || quit "no reeve's trail here (this pane, else $cwd), and no reeve last in this pane to carry on, so nothing to resume. it may have been taken, or removed when its session came back"
 fi
 
@@ -599,6 +651,10 @@ if [ "$same" = no ]; then
     && mv -f "$od/successor.$$" "$od/successor" || { rm -f "$od/successor.$$"; log "could not record $sid as successor of $old"; }
   # The chain the next trail carries on.
   printf '%s\n' "$transcripts" | grep . > "$d/resumed-from" 2>/dev/null || :
+  # How it was taken, for a later --resume here that finds nothing left to
+  # take because this session took it (already_carried).
+  if [ "$mode" = hook ]; then how=clear; else how=resume; fi
+  printf '%s %s\n' "$old" "$how" > "$d/carried" 2>/dev/null || :
 fi
 
 # 2 and 3, the name and the errands (--carry above). The hook must answer

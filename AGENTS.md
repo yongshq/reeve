@@ -491,14 +491,15 @@ claude harness each `/clear` gives it a new name: accepted, and a handoff carrie
 `/clear`, by themselves: name claimed, `reeve-adopt --mine` run, the truth about the watch (one from
 before follows you), the recent conversation. Past `config/session-start-budget` the claim and the
 adopt may still be finishing; the context then says so and where their result lands
-(`state/sessions/<sid>/carry`), and `reeve-sentry` waits for it before it watches. After an exit, only `<Name> was here, say resume to
-pick up`, also for a pane whose last reeve left no trail, and only to the session that came
-straight after it, inside `config/resume-window`; on the liege's resume, which a bare `resume` is
-routed to only in the session that got that offer, `reeve-session-start --resume` does the same.
-A pane reeve still alive by its heartbeat is offered too, as its crash restart, the offer saying it
-goes through only once that session is gone: until then `--resume` refuses. Left untaken past that
-window by its statusline heartbeat (the gauge's `seen`; without the gauge, never), such a session
-was not the restart, and the next one is not offered. Do the steps above they did not. A handoff stays for long breaks and other harnesses.
+(`state/sessions/<sid>/carry`), and `reeve-sentry` waits for it before it watches. After an exit,
+only `<Name> was here, say resume to pick up`, also for a pane whose last reeve left no trail, and
+only to the session that came straight after it, inside `config/resume-window`; on the liege's
+resume, which a bare `resume` is routed to only in the session that got that offer,
+`reeve-session-start --resume` does the same. A pane reeve still alive by its heartbeat is offered
+too, as its crash restart, the offer saying it goes through only once that session is gone: until
+then `--resume` refuses. Left untaken past that window by its statusline heartbeat (the gauge's
+`seen`; without the gauge, never), such a session was not the restart, and the next one is not
+offered. Do the steps above they did not. A handoff stays for long breaks and other harnesses.
 
 If a file is absent, that means absent, not empty: `liege.md` absent means you have learned nothing
 about the liege yet, and `manors.md` absent means rebuild it with `bin/reeve-survey`.

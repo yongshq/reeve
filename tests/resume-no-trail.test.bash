@@ -176,8 +176,10 @@ ck_has '3 --resume: the name' "$OUT" 'Name: Bran, claimed'
 ck_eq '3 --resume: its errand adopted' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" new1
 ck_eq '3 --resume: successor recorded' "$(cat "$REEVE_HOME/state/sessions/gone-reeve/successor" 2>/dev/null)" new1
 OUT=$(REEVE_SESSION=new1 env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
-ck_eq '3 --resume twice: refused' "$RC" 1
-ck_has '3 --resume twice: said' "$OUT" 'nothing to resume'
+ck_eq '3 --resume twice: already resumed, exit 0' "$RC" 0
+ck_has '3 --resume twice: said' "$OUT" 'already resumed: this session is reeve Bran, carried over from session gone-reeve by reeve-session-start --resume at'
+ck_has '3 --resume twice: its errand counted' "$OUT" '; 1 errand(s) in flight'
+ck_not '3 --resume twice: never nothing to resume' "$OUT" 'nothing to resume'
 # new1 is the pane's reeve now; once it has gone quiet past session-stale, it
 # is the one offered.
 printf '%s\n' $((NOW - 3600)) > "$REEVE_HOME/state/sessions/new1/seen"

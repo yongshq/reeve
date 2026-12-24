@@ -308,6 +308,40 @@ ck_eq '3 the chain for the next trail' "$(cat "$REEVE_HOME/state/sessions/new-si
 ck_has '3 logged' "$(cat "$REEVE_HOME/state/session-hooks.log")" 'session-start new-sid resumed from old-sid (clear), 30 liege message(s)'
 OUT=$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" 2>&1)
 ck_eq '3 taken once: a second start is silent' "$OUT" ''
+# The liege's "resume" after that /clear: the trail is gone because this
+# session took it, so never "nothing to resume" over the reeve it already is.
+ck_eq '3 how it was taken, recorded' "$(cat "$REEVE_HOME/state/sessions/new-sid/carried" 2>/dev/null)" 'old-sid clear'
+OUT=$(cd "$SCRATCH/work" && REEVE_SESSION=new-sid "$START" --resume 2>&1); RC=$?
+ck_eq '3 --resume after its own /clear: exit 0' "$RC" 0
+ck_has '3 --resume after its own /clear: already resumed' "$OUT" "already resumed: this session is reeve Aldric, carried over from session old-sid by the /clear at"
+ck_has '3 --resume after its own /clear: its errands counted' "$OUT" '; 1 errand(s) in flight are this session'"'"'s'
+ck_not '3 --resume after its own /clear: never nothing to resume' "$OUT" 'nothing to resume'
+ck_eq '3 --resume after its own /clear: nothing taken or moved' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta"):$(cat "$REEVE_HOME/state/sessions/old-sid/successor")" new-sid:new-sid
+# A finished errand is not in flight.
+printf 'working: started\ndone: finished\n' > "$REEVE_HOME/errands/e1/status"
+OUT=$(cd "$SCRATCH/work" && REEVE_SESSION=new-sid "$START" --resume 2>&1)
+ck_has '3 --resume after its own /clear: a done errand not counted' "$OUT" '; 0 errand(s) in flight'
+# The true no-trail case still refuses: another session, nothing carried.
+OUT=$(cd "$SCRATCH/work" && REEVE_SESSION=stray-sid "$START" --resume 2>&1); RC=$?
+ck_eq '3 --resume, no trail and nothing carried: refused' "$RC" 1
+ck_has '3 --resume, no trail and nothing carried: said' "$OUT" "no reeve's trail here"
+ck_not '3 --resume, no trail and nothing carried: not already resumed' "$OUT" 'already resumed'
+# A successor record voided by the old session coming back carries nothing.
+touch -t 202001010000 "$REEVE_HOME/state/sessions/old-sid/successor"
+date +%s > "$REEVE_HOME/state/sessions/old-sid/seen"
+rm -f "$REEVE_HOME/state/sessions/new-sid/name"
+OUT=$(cd "$SCRATCH/work" && REEVE_SESSION=new-sid "$START" --resume 2>&1); RC=$?
+ck_eq '3 --resume, the old session came back: refused' "$RC" 1
+ck_not '3 --resume, the old session came back: not already resumed' "$OUT" 'already resumed'
+# A session that holds the name and its errands with no successor record (a
+# claim and adopt by hand, from a handoff): already the reeve, said so.
+setup3 home3c2
+rm -f "$REEVE_HOME/state/trails/"*
+reeve hand-sid Aldric
+sed -i.bak 's/^session=old-sid/session=hand-sid/' "$REEVE_HOME/state/e1.meta"; rm -f "$REEVE_HOME/state/e1.meta.bak"
+OUT=$(cd "$SCRATCH/work" && REEVE_SESSION=hand-sid "$START" --resume 2>&1); RC=$?
+ck_eq '3 --resume, the name and errands held: exit 0' "$RC" 0
+ck_has '3 --resume, the name and errands held: said' "$OUT" 'already resumed: this session is reeve Aldric, already holding the name and its errands; 1 errand(s)'
 
 # The watch from before is still running: its marker, under the old id.
 setup3 home3d
@@ -505,6 +539,33 @@ t1=$(date +%s)
 if [ $((t1 - t0)) -le 3 ]; then ok "3 a dead carry's mark: no wait ($((t1 - t0))s)"
 else bad '3 a dead carry'"'"'s mark: no wait' "$((t1 - t0))s"; fi
 ck_eq '3 a dead carry'"'"'s mark: nothing on stderr' "$(cat "$SCRATCH/err")" ''
+# A carry that hangs: the first watch waits its budget and says so, and the
+# watches after it, one per wake, neither wait nor say it again while that
+# same carry stands. A new carry is waited on afresh.
+sleep 60 & hung=$!
+printf '%s\n' "$hung" > "$REEVE_HOME/state/sessions/new-sid/carry.pending"
+printf '2\n' > "$REEVE_HOME/config/session-start-budget"
+t0=$(date +%s)
+REEVE_SESSION=new-sid "$ROOT/bin/reeve-sentry" --once --poll 1 >/dev/null 2>"$SCRATCH/err"
+t1=$(date +%s)
+if [ $((t1 - t0)) -ge 2 ]; then ok "3 a hung carry, first watch: waits its budget ($((t1 - t0))s)"
+else bad '3 a hung carry, first watch: waits its budget' "$((t1 - t0))s"; fi
+ck_has '3 a hung carry, first watch: says so' "$(cat "$SCRATCH/err")" 'still running after 2s'
+t0=$(date +%s)
+REEVE_SESSION=new-sid "$ROOT/bin/reeve-sentry" --once --poll 1 >/dev/null 2>"$SCRATCH/err"
+t1=$(date +%s)
+if [ $((t1 - t0)) -le 1 ]; then ok "3 a hung carry, next watch: no wait ($((t1 - t0))s)"
+else bad '3 a hung carry, next watch: no wait' "$((t1 - t0))s"; fi
+ck_eq '3 a hung carry, next watch: nothing on stderr' "$(cat "$SCRATCH/err")" ''
+sleep 60 & hung2=$!
+printf '%s\n' "$hung2" > "$REEVE_HOME/state/sessions/new-sid/carry.pending"
+t0=$(date +%s)
+REEVE_SESSION=new-sid "$ROOT/bin/reeve-sentry" --once --poll 1 >/dev/null 2>"$SCRATCH/err"
+t1=$(date +%s)
+if [ $((t1 - t0)) -ge 2 ]; then ok "3 a new carry: waited on afresh ($((t1 - t0))s)"
+else bad '3 a new carry: waited on afresh' "$((t1 - t0))s"; fi
+ck_has '3 a new carry: says so' "$(cat "$SCRATCH/err")" 'still running after 2s'
+kill "$hung" "$hung2" 2>/dev/null; wait "$hung" "$hung2" 2>/dev/null
 
 echo '--- 3b. after anything but /clear: an offer ---'
 # ended_ago <seconds>: the trail, and the old session's last heartbeat with it
@@ -537,10 +598,12 @@ ck_eq '3b --resume: its errand adopted' "$(sed -n 's/^session=//p' "$REEVE_HOME/
 ck_has '3b --resume: the digest' "$OUT" '[liege] liege prompt 34: please do thing 34'
 ck_eq '3b --resume: successor recorded' "$(cat "$REEVE_HOME/state/sessions/old-sid/successor" 2>/dev/null)" new-sid
 ck_eq '3b --resume: the trail is taken' "$(trails)" 0
+ck_eq '3b --resume: how it was taken, recorded' "$(cat "$REEVE_HOME/state/sessions/new-sid/carried" 2>/dev/null)" 'old-sid resume'
 OUT=$(cd "$SCRATCH/work" && REEVE_SESSION=new-sid "$START" --resume 2>&1); RC=$?
-ck_eq '3b --resume twice: refused' "$RC" 1
-ck_has '3b --resume twice: said' "$OUT" 'nothing to resume'
-OUT=$(REEVE_SESSION=new-sid "$START" --resume "$SCRATCH" 2>&1); RC=$?
+ck_eq '3b --resume twice: already resumed, exit 0' "$RC" 0
+ck_has '3b --resume twice: said' "$OUT" 'already resumed: this session is reeve Aldric, carried over from session old-sid by reeve-session-start --resume at'
+ck_not '3b --resume twice: never nothing to resume' "$OUT" 'nothing to resume'
+OUT=$(REEVE_SESSION=other-sid "$START" --resume "$SCRATCH" 2>&1); RC=$?
 ck_eq '3b --resume elsewhere: refused' "$RC" 1
 # The directory as the offer names it.
 setup3 home3n prompt_input_exit

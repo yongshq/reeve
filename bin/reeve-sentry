@@ -262,6 +262,12 @@ follow_successor() {
 # never longer than config/session-start-budget, then watches regardless and
 # says so on stderr, the stdout line staying the one reason line.
 #
+# Once per session, not per watch: the reeve starts a new watch after every
+# wake, and a carry that hangs would otherwise cost each of them the budget and
+# the note again. So giving up is recorded in carry.waited, naming the mark it
+# gave up on (its pid line and mtime), and a later watch skips while that same
+# mark stands. A new carry writes a new mark, which it waits on afresh.
+#
 # Under way: state/sessions/<sid>/carry.pending present and carry absent, with
 # the carry's pid alive, or with no pid yet inside the budget of the mark (the
 # launch not yet started, never one that never will).
@@ -277,15 +283,23 @@ carry_running() { # carry_running <session dir>
   case $m in ''|*[!0-9]*) return 1 ;; esac
   [ $(( $(date +%s) - m )) -lt "$CARRY_BUDGET" ]
 }
+# carry_mark <session dir>   which carry.pending stands: its pid line and mtime
+carry_mark() {
+  printf '%s:%s\n' "$(head -n 1 "$1/carry.pending" 2>/dev/null | tr -cd '0-9')" "$(file_mtime "$1/carry.pending")"
+}
 carry_wait() {
-  local d t0
+  local d t0 mark
   [ "$caretaker" != yes ] && [ -n "$MY_SESSION" ] || return 0
   [ "$carry_waited" != "$MY_SESSION" ] || return 0
   carry_waited=$MY_SESSION
   d=$(session_dir "$MY_SESSION")
+  carry_running "$d" || return 0
+  mark=$(carry_mark "$d")
+  [ "$(head -n 1 "$d/carry.waited" 2>/dev/null)" != "$mark" ] || return 0
   t0=$(date +%s)
   while carry_running "$d"; do
     if [ $(( $(date +%s) - t0 )) -ge "$CARRY_BUDGET" ]; then
+      printf '%s\n' "$(carry_mark "$d")" > "$d/carry.waited" 2>/dev/null || :
       printf 'reeve-sentry: this session'"'"'s name claim and reeve-adopt --mine (%s) still running after %ss, watching without waiting further\n' \
         "$d/carry" "$CARRY_BUDGET" >&2
       return 0

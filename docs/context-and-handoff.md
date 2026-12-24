@@ -155,7 +155,12 @@ waits for them only until `config/session-start-budget` (default 20s), inside Cl
 timeout. Past it they may still be finishing: the context says so and names where their result
 lands, `state/sessions/<sid>/carry`, and `bin/reeve-sentry` waits for it before it watches (up to
 the same budget, then watches regardless and says so on stderr), so a first watch never reads
-`nothing in flight` over errands about to become its own.
+`nothing in flight` over errands about to become its own. That wait is once per session, not per
+watch: giving up is recorded in `carry.waited` beside it, so the watches after it neither wait nor
+say so again while that same carry stands. `reeve-session-start --resume` in a session that has
+already carried the reeve on (its own `/clear`, or an earlier `--resume`) finds no trail left,
+because it took it, and says `already resumed: this session is reeve <Name>, ...` with the errands
+in flight that are its own, never `nothing to resume`.
 
 After an exit, the session that comes
 straight after a reeve there is offered it (`<Name> was here, say resume to pick up`), and a bare
