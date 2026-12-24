@@ -137,6 +137,29 @@ the price.
 - A threshold that is not a whole number turns the check off, which the sentry and the listing both
   say on stderr; 0 turns it off silently.
 
+## What a listing folds
+
+`bin/reeve-status` bare, `--all` and `--orphans` list open errands and fold the rest into one
+closing line, `+ N finished, cleaned (--history to list)`. `--history` (or `--finished`) adds those
+rows under a `finished, cleaned: N` label, PROCESS `torn-down`. `<id>` is unchanged for any errand.
+
+- Folded is all of: a dispatch on record, a cleanup on record (`tornDown`), no session named
+  (`target` empty), and a log that reconciles `done` or `failed` with nothing open, so a divergence
+  never folds. A session freed with its copy kept is not cleaned: it may hold unlanded commits, so
+  its row stays, PROCESS `gone, copy kept` (`session-gone` in the `<id>` form).
+- A folded errand is asked of no backend, no process and no git. Its verdict is read from
+  `state/settled/<id>`, `<state> <length>`, written the first time its log reconciles finished, with
+  builtins alone. The first listing after a home gains many finished errands pays one reconcile each,
+  once; every listing after costs what its open errands cost.
+- The length is the log's, and is the whole invalidation: the log is append only, so any later line
+  makes it longer and the errand is reconciled afresh. That reconcile still decides: a `working:`
+  after a `done:` still reads done and folds again, a `blocked:` or an unanswered
+  `needs-decision` brings the row back. Not the file's mtime, which bash 3.2 compares in whole seconds.
+- A caretaker's line is delivered whatever the table folds, on stderr, before the table, as above.
+- Measured on a scratch home of 500 finished, cleaned errands, 2 with copies kept and 3 live: `--all`
+  73 s before, about 1 s after (14 s on the first listing, which writes the markers); `--orphans`
+  with every owner gone 79 s before, about 1 s after.
+
 ## `bin/reeve-listing`: the latches, read
 
 A multiplexer that draws the household polls `bin/reeve-listing` once a second. Its `waiting`,

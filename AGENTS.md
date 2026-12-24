@@ -158,9 +158,9 @@ If you never start it, a hand can work for an hour, report `done:`, have its ses
 and you will still be telling the liege the work is in flight. That happened. The caretaker's line
 is a backstop, not a substitute for the watch: `bin/reeve-sentry` or a full listing
 (`bin/reeve-status` bare, `--all` or `--orphans`) delivers it once, on stderr for a listing so a
-filter over the table cannot eat it. `bin/reeve-status <id>` never delivers, and
-`bin/reeve-handoff new` copies pending lines into the handoff. **Never silence or merge
-(`2>/dev/null`, `2>&1 |`) the stderr of a household command, nor filter a watch's one line** (it
+filter over the table cannot eat it, whatever the table folds away. `bin/reeve-status <id>` never
+delivers, and `bin/reeve-handoff new` copies pending lines into the handoff. **Never silence or
+merge (`2>/dev/null`, `2>&1 |`) the stderr of a household command, nor filter a watch's one line** (it
 prints on stdout and is reported once): a line thrown away after it arrived is marked reported and
 never said again. An `undeliverable:` line from a watch, or a listing's `cannot be delivered`
 warning, means signals are stuck, not absent: say so, never "nothing in flight". An errand whose
@@ -567,8 +567,8 @@ fact per line, because you are the one reading it.
 | `bin/reeve-survey --register ...` | record the liege's answer about which manor a repo belongs to |
 | `bin/reeve-brief <id> <holding> --office <o>` | write a brief with the two seams |
 | `bin/reeve-dispatch <id>` | worktree, endpoint, launch. The hand opens as a tab in this reeve's own workspace, labelled with its name. `--dry-run` changes nothing |
-| `bin/reeve-status <id>` / `--all` | the reconciled state, never the last line of the log, and `idle` in the process column for a hand idle and silent past its threshold, or `wedged` for a working hand whose status file and screen have both held still past its threshold, each on the rule the sentry wakes on. Bare lists yours, `--all` the machine's. A listing also delivers anything a caretaker left you, on stderr so a filter over the table cannot eat it, and a script asking a different question passes `--no-wake` |
-| `bin/reeve-status --orphans` | errands whose owning session is provably gone |
+| `bin/reeve-status <id>` / `--all` | the reconciled state, never the last line of the log, and `idle` in the process column for a hand idle and silent past its threshold, or `wedged` for a working hand whose status file and screen have both held still past its threshold, each on the rule the sentry wakes on. Bare lists yours, `--all` the machine's, open errands only: one finished and cleaned up (done or failed, nothing open, torn down) folds into a closing `+ N finished, cleaned` line, asked of no backend, and `--history` lists those rows too. A session freed with its copy kept stays listed, as `gone, copy kept`. `<id>` answers for any errand, folded or not. A listing also delivers anything a caretaker left you, on stderr so a filter over the table cannot eat it, and a script asking a different question passes `--no-wake` |
+| `bin/reeve-status --orphans` | errands whose owning session is provably gone, folded the same way |
 | `bin/reeve-listing` | every reeve and errand in flight as JSON, for a multiplexer polling it. Writes nothing, delivers nothing, calls no backend |
 | `bin/reeve-adopt <id>` | take an orphaned errand on, so this session watches it, and relabel its hand with this reeve's name where the backend can. `--mine` takes every orphan carrying this reeve's name and lists the rest for the liege |
 | `bin/reeve-answer <id> <key> <answer>` | close an open question, durably, then tell the hand |

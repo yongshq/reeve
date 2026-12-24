@@ -2,10 +2,11 @@
 # Report an errand's real state. Single reader of the status log.
 #
 # Usage:
-#   reeve-status <id>            one errand, in full
-#   reeve-status                 the errands this session owns
-#   reeve-status --all           every errand the home knows about
+#   reeve-status <id>            one errand, in full, finished or not
+#   reeve-status                 the errands this session owns, still open
+#   reeve-status --all           every errand the home knows about, still open
 #   reeve-status --orphans       errands whose owning session is provably gone
+#   reeve-status --history       with any listing: the finished ones as well
 #   reeve-status <id> --raw      the reconciled key=value form, for scripts
 #   reeve-status --no-wake       list without delivering anything
 #
@@ -13,6 +14,17 @@
 # session's own work and --all is the machine's. An errand with no recorded
 # owner shows in both, because nothing can be proved about it and hiding it
 # would strand it where no reeve would ever look.
+#
+# A listing shows what is still open, and folds the rest into one line,
+# `+ N finished, cleaned (--history to list)`. Finished and cleaned is all
+# three: done or failed with no question open (no divergence either), a
+# dispatch on record, and a cleanup on record (tornDown) with no session named.
+# Nothing about such an errand can change unless its log grows, so it is
+# settled from its records alone, through a marker that remembers the verdict
+# (state/settled/<id>, bin/reeve-lib.sh), and no backend, process or git is
+# asked about it. A session freed with its copy kept is not cleaned: it may hold
+# unlanded work, so its row stays, marked `gone, copy kept`. A home of five
+# hundred finished errands lists in the time its open ones take.
 #
 # The status log is append only and every append is a wake event, not the
 # current state. Never read its last line and call that the state: that is what
@@ -40,10 +52,11 @@
 session_touch
 BIN=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-all=no raw=no orphans=no nowake=no id=''
+all=no raw=no orphans=no nowake=no history=no id=''
 while [ $# -gt 0 ]; do
   case $1 in
     --all) all=yes; shift ;;
+    --history|--finished) history=yes; shift ;;
     --orphans) orphans=yes; all=yes; shift ;;
     --raw) raw=yes; shift ;;
     --no-wake) nowake=yes; shift ;;
@@ -57,15 +70,14 @@ done
 # one, so the command a reeve reads of its own accord says so.
 stale_config_warn
 
-# orphan_name_hint <ids>   after a crash with no handoff, the name the orphans
+# orphan_name_hint <rows>   after a crash with no handoff, the name the orphans
 # carry is the best evidence of what this reeve was called. When they carry one
 # name between them and no live reeve holds it, say how to take it back, and
-# how to take what is this reeve's. Advice only: nothing is claimed here.
+# how to take what is this reeve's. Advice only: nothing is claimed here. The
+# rows are meta_rows', every orphan's, folded or not.
 orphan_name_hint() {
   local names n me sids
-  names=$(printf '%s\n' "$1" | while read -r i; do
-    [ -n "$i" ] && meta_get "$i" reeve ''
-  done | grep . | sort -u)
+  names=$(printf '%s\n' "$1" | cut -d "$US" -f7 | grep . | sort -u)
   me=$(session_name "$(reeve_session)")
   [ "$(printf '%s\n' "$names" | grep -c .)" = 1 ] || return 0
   n=$names
@@ -73,9 +85,7 @@ orphan_name_hint() {
     info "these are $n's, which is this reeve: reeve-adopt --mine takes them"
   elif ! name_live_elsewhere "$n" "$(reeve_pane)" "$(reeve_session)" >/dev/null; then
     # One owner per /clear: newest heartbeat first, one resume line each.
-    sids=$(printf '%s\n' "$1" | while read -r i; do
-      [ -n "$i" ] && meta_get "$i" session ''
-    done | grep . | sort -u | while read -r sid; do
+    sids=$(printf '%s\n' "$1" | cut -d "$US" -f2 | grep . | sort -u | while read -r sid; do
       printf '%s %s\n' "$(tr -dc '0-9' 2>/dev/null < "$(session_dir "$sid")/seen")" "$sid"
     done | sort -rn | awk '{ print $NF }')
     info "every orphan is $n's and no live reeve holds that name: if this reeve is $n come back, reeve-name claim $n, then reeve-adopt --mine"
@@ -90,23 +100,80 @@ orphan_name_hint() {
   fi
 }
 
-errand_ids() {
-  local mine own; mine=$(reeve_session)
-  ls "$REEVE_HOME_D/state"/*.meta 2>/dev/null | while read -r f; do
-    i=$(basename "$f" .meta)
-    own=$(meta_get "$i" session '')
+# The field separator of meta_rows: a unit separator, not a tab, because `read`
+# folds a run of whitespace separators into one and an empty field would shift
+# every field after it.
+US=$(printf '\037')
+NL='
+'
+
+# meta_rows   one line per record, in id order:
+#   <id> US <session> US <target> US <dispatched> US <tornDown> US <office> US <reeve>
+# each the first such key of the record, read the way meta_get reads it, absent
+# and empty alike as empty. One awk over every record, where a meta_get per
+# field per record was a fork each and most of what a listing cost. A record
+# with no lines at all still gets its row, every field empty.
+meta_rows() {
+  set -- "$REEVE_HOME_D"/state/*.meta
+  [ -f "$1" ] || return 0
+  awk -v us="$US" '
+    BEGIN { nk = split("session target dispatched tornDown office reeve", K, " ") }
+    {
+      for (k = 1; k <= nk; k++) {
+        p = K[k] "="
+        if (substr($0, 1, length(p)) == p && !((FILENAME, k) in v))
+          v[FILENAME, k] = substr($0, length(p) + 1)
+      }
+    }
+    END {
+      for (a = 1; a < ARGC; a++) {
+        f = ARGV[a]; id = f; sub(/.*\//, "", id); sub(/\.meta$/, "", id)
+        line = id
+        for (k = 1; k <= nk; k++) {
+          x = ((f, k) in v) ? v[f, k] : ""
+          gsub(us, " ", x)
+          line = line us x
+        }
+        print line
+      }
+    }' "$@"
+}
+
+# listed_rows   meta_rows, cut to what this listing covers. Orphans are owners
+# provably gone, never merely unaccounted for: an owner that never reported is
+# `unknown`, and listing those as orphans would invite cleaning up the errands
+# of every reeve that simply has not watched yet. An owner that ran in this very
+# pane is the one /clear replaced: gone too. Each owner is asked once, however
+# many errands it left.
+listed_rows() {
+  local mine rows dead='' sid i own tgt dsp tdn off rv
+  mine=$(reeve_session)
+  rows=$(meta_rows)
+  [ -n "$rows" ] || return 0
+  if [ "$orphans" = yes ]; then
+    while IFS= read -r sid; do
+      [ -n "$sid" ] && [ "$sid" != "$mine" ] || continue
+      if [ "$(session_state "$sid")" = dead ] || session_replaced "$sid"; then
+        dead="$dead$sid$NL"
+      fi
+    done <<LR_EOF
+$(printf '%s\n' "$rows" | cut -d "$US" -f2 | sort -u)
+LR_EOF
+  fi
+  # Every field named: `read` drops a trailing separator from its last
+  # variable, so a rest-of-line catch-all loses an empty last field.
+  while IFS="$US" read -r i own tgt dsp tdn off rv; do
+    [ -n "$i" ] || continue
     if [ "$orphans" = yes ]; then
-      # Provably gone, never merely unaccounted for. An owner that never
-      # reported is `unknown`, and listing those as orphans would invite
-      # cleaning up the errands of every reeve that simply has not watched yet.
-      # An owner that ran in this very pane is the one /clear replaced: gone too.
-      [ -n "$own" ] && [ "$own" != "$mine" ] || continue
-      [ "$(session_state "$own")" = dead ] || session_replaced "$own" || continue
+      [ -n "$own" ] || continue
+      case "$NL$dead" in *"$NL$own$NL"*) ;; *) continue ;; esac
     elif [ "$all" != yes ]; then
       [ "$own" = "$mine" ] || [ -z "$own" ] || continue
     fi
-    printf '%s\n' "$i"
-  done
+    printf '%s\n' "$i$US$own$US$tgt$US$dsp$US$tdn$US$off$US$rv"
+  done <<LR_EOF
+$rows
+LR_EOF
 }
 
 # meta_get hands back its fallback only when the key is ABSENT, and reeve-brief
@@ -321,18 +388,53 @@ one() {
 # reeve name, as a last column, so every column before it stays where it was. A
 # bare listing is this session's own work, where the column would say one name
 # on every row.
+#
+# A session freed with its copy left on disk reads `gone, copy kept` here rather
+# than `session-gone`: this row stays in a listing that folds finished work
+# away, and the copy, which may hold unlanded commits, is why. The single errand
+# form keeps the plain word.
 table_row() {
-  local i=$1 o w
-  o=$(status_field "$i" open); o=${o:-0}
+  local i=$1 o='' s='' w p r line
+  # One reconcile for both cells, read without a pipe as status_field reads.
+  while IFS= read -r line; do
+    case $line in
+      state=*) s=${line#state=} ;;
+      open=*)  o=${line#open=} ;;
+    esac
+  done <<TABLE_ROW_EOF
+$(status_reconcile "$i")
+TABLE_ROW_EOF
+  o=${o:-0}
   w=$([ "$o" -gt 0 ] && printf '%s waiting' "$o" || printf -- '-')
+  p=$(live_state "$i")
+  [ "$p" = session-gone ] && p='gone, copy kept'
+  r=''; [ "$all" = yes ] && r=$(reeve_of "$i")
+  row_print "$i" "$(office_canon "$(meta_show "$i" office)")" "$s" "$p" "$w" "$r"
+}
+
+# row_print <id> <office> <reported> <process> <open> <reeve>   the layout, once.
+row_print() {
   if [ "$all" = yes ]; then
-    printf '%-24s %-11s %-16s %-16s %-10s %s\n' \
-      "$i" "$(office_canon "$(meta_show "$i" office)")" "$(status_field "$i" state)" "$(live_state "$i")" "$w" \
-      "$(reeve_of "$i")"
+    printf '%-24s %-11s %-16s %-16s %-10s %s\n' "$1" "$2" "$3" "$4" "$5" "$6"
   else
-    printf '%-24s %-11s %-16s %-16s %s\n' \
-      "$i" "$(office_canon "$(meta_show "$i" office)")" "$(status_field "$i" state)" "$(live_state "$i")" "$w"
+    printf '%-24s %-11s %-16s %-16s %s\n' "$1" "$2" "$3" "$4" "$5"
   fi
+}
+
+# history_row <meta row> <verdict>   a finished, cleaned errand's row, from its
+# record and its settled verdict alone: no reconcile, no backend, no git. The
+# same columns as any row, PROCESS `torn-down` as the full form says it.
+history_row() {
+  local i own tgt dsp tdn off rv
+  IFS="$US" read -r i own tgt dsp tdn off rv <<HISTORY_ROW_EOF
+$1
+HISTORY_ROW_EOF
+  [ -n "$off" ] || off='?'
+  office_canon "$off" off
+  # reeve_of, from the fields already read: the recorded name, else the one the
+  # owning session holds, which costs a read only for a record with none.
+  valid_reeve_name "$rv" || { rv=''; [ "$all" = yes ] && rv=$(session_name "$own"); }
+  row_print "$i" "$off" "$2" torn-down - "${rv:-?}"
 }
 
 if [ "$all" = yes ] || [ -z "$id" ]; then
@@ -369,12 +471,39 @@ if [ "$all" = yes ] || [ -z "$id" ]; then
     # listing showed no notifications and said nothing about why.
     [ "$wrc" = 2 ] && warn "a pending notification cannot be delivered, check $(wake_dir "$(reeve_session)")"
   fi
-  ids=$(errand_ids)
-  if [ -z "$ids" ]; then
+  rows=$(listed_rows)
+  if [ -z "$rows" ]; then
     if [ "$orphans" = yes ]; then info "no orphaned errands: every owner is alive or unaccounted for"
     elif [ "$all" = yes ]; then info "no errands in $REEVE_HOME_D"
     else info "no errands of this session's in $REEVE_HOME_D. --all lists the whole home"
     fi
+    exit 0
+  fi
+
+  # Open or finished and cleaned, from the record and a settled marker alone.
+  # The marker is written the first time a cleaned errand's log is found
+  # finished, so a home pays one reconcile per errand once, then none.
+  ids='' folded='' nfold=0
+  while IFS="$US" read -r i own tgt dsp tdn off rv; do
+    [ -n "$i" ] || continue
+    if [ -n "$dsp" ] && [ -n "$tdn" ] && [ -z "$tgt" ] \
+       && { settled_get "$i" || settled_note "$i"; }; then
+      nfold=$((nfold + 1))
+      [ "$history" = yes ] && folded="$folded$i$US$own$US$tgt$US$dsp$US$tdn$US$off$US$rv$US$SETTLED$NL"
+      continue
+    fi
+    ids="$ids$i$NL"
+  done <<ROWS_EOF
+$rows
+ROWS_EOF
+
+  if [ -z "$ids" ] && [ "$history" != yes ]; then
+    if [ "$orphans" = yes ]; then info "no open orphaned errands"
+    elif [ "$all" = yes ]; then info "no open errands in $REEVE_HOME_D"
+    else info "no open errands of this session's in $REEVE_HOME_D. --all lists the whole home"
+    fi
+    info "+ $nfold finished, cleaned (--history to list)"
+    [ "$orphans" = yes ] && orphan_name_hint "$rows"
     exit 0
   fi
   if [ "$all" = yes ]; then
@@ -428,7 +557,22 @@ if [ "$all" = yes ] || [ -z "$id" ]; then
     [ -n "$i" ] || continue
     table_row "$i"
   done
-  [ "$orphans" = yes ] && orphan_name_hint "$ids"
+
+  # The finished ones: one line saying how many, or with --history the rows
+  # themselves, after a blank line and a label so no ticket above claims them.
+  if [ "$nfold" -gt 0 ]; then
+    if [ "$history" = yes ]; then
+      [ -n "$ids" ] && printf '\n'
+      printf 'finished, cleaned: %s\n' "$nfold"
+      printf '%s' "$folded" | while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        history_row "${line%"$US"*}" "${line##*"$US"}"
+      done
+    else
+      printf '+ %s finished, cleaned (--history to list)\n' "$nfold"
+    fi
+  fi
+  [ "$orphans" = yes ] && orphan_name_hint "$rows"
   exit 0
 fi
 

@@ -1809,6 +1809,74 @@ STATUS_FIELD_EOF
   return 0
 }
 
+# --- settled errands --------------------------------------------------------
+# A home keeps every errand it ever ran, and nearly all of them are finished:
+# done or failed, nothing open, copy and session gone. Their verdict cannot
+# change unless their log does, yet a listing reconciled every one of them on
+# every look, a few hundred forks a row, and took minutes on a home of five
+# hundred. So the verdict of a finished log is written down once, as
+# state/settled/<id>, `<state> <length>`, and read back with builtins alone.
+#
+# The length is the log's, in characters as `read` counts them, and it is the
+# whole invalidation: the log is append only, so any line added after, a
+# `resolved`, a hand steered back to `working:`, makes it longer and the marker
+# no longer matches. Not the file's mtime, which bash 3.2 compares in whole
+# seconds, so a line appended in the second the marker was written would have
+# read as nothing new. A locale that counts differently is a miss, never a
+# wrong hit: the marker is rewritten from a fresh reconcile.
+#
+# Only a verdict of done or failed with nothing open is ever written, so a
+# marker that matches means exactly that. status_reconcile stays the one reader
+# of the grammar: this only remembers what it said.
+
+settled_file() { printf '%s/state/settled/%s\n' "$REEVE_HOME_D" "$1"; }
+
+# settled_get <id>   0 when the marker stands and the log has not grown since,
+# with SETTLED set to the verdict, done or failed. No fork.
+settled_get() {
+  local m s v='' n='' body=''
+  SETTLED=''
+  m="$REEVE_HOME_D/state/settled/$1"; s="$REEVE_HOME_D/errands/$1/status"
+  [ -f "$m" ] && [ -f "$s" ] || return 1
+  IFS=' ' read -r v n < "$m" 2>/dev/null || [ -n "$v" ] || return 1
+  IFS= read -r -d '' body < "$s" 2>/dev/null
+  [ "${#body}" = "$n" ] || return 1
+  case $v in done|failed) SETTLED=$v; return 0 ;; esac
+  return 1
+}
+
+# settled_note <id>   reconcile once, and when the verdict is done or failed
+# with nothing open, write the marker and return 0 with SETTLED set. The log is
+# read on both sides of the reconcile, and a log that grew in between is not
+# written down: the verdict may predate the line. A marker that cannot be
+# written costs only the next listing the same reconcile.
+settled_note() {
+  local id=$1 s m d b1='' b2='' line st='' open=''
+  SETTLED=''
+  s=$(status_file "$id"); m=$(settled_file "$id")
+  [ -f "$s" ] || return 1
+  IFS= read -r -d '' b1 < "$s" 2>/dev/null
+  while IFS= read -r line; do
+    case $line in
+      state=*) st=${line#state=} ;;
+      open=*)  open=${line#open=} ;;
+    esac
+  done <<SETTLED_EOF
+$(status_reconcile "$id")
+SETTLED_EOF
+  IFS= read -r -d '' b2 < "$s" 2>/dev/null
+  [ "${#b1}" = "${#b2}" ] || return 1
+  case $st in done|failed) ;; *) return 1 ;; esac
+  [ "$open" = 0 ] || return 1
+  d=${m%/*}
+  [ -d "$d" ] || mkdir -p "$d" 2>/dev/null
+  # Written in place, no rename: a fork per errand is what this is here to
+  # save, and a marker caught half written reads as a miss, never as a verdict.
+  { printf '%s %s\n' "$st" "${#b1}" > "$m"; } 2>/dev/null
+  SETTLED=$st
+  return 0
+}
+
 # --- staleness --------------------------------------------------------------
 # A hand whose last word was `working:` and whose session sits idle at its
 # prompt, while its status file has not grown for longer than a threshold, is
