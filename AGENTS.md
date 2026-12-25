@@ -497,9 +497,9 @@ says so and where their result lands (`state/sessions/<sid>/carry`, the open ite
 `reeve-sentry` waits for it before it watches. A context that never arrived, or a result that landed
 late, comes with the liege's first message after it. After an exit, only `<Name> was here, say
 resume to pick up`, also for a pane whose last reeve left no trail, and only to the session that
-came straight after it, inside `config/resume-window`; on the liege's resume, which a bare `resume`
-or `continue` (or `let's continue <Name>`) is routed to only in the session that got that offer,
-`reeve-session-start --resume` does the same, open items included. In the same pane, inside
+came straight after it, inside `config/resume-window`; on the liege's resume, which `resume` or
+`continue` (with `<Name>`, or any word that is no other reeve's name) is routed to only in the
+session that got that offer, `reeve-session-start --resume` does the same, open items included. In the same pane, inside
 `config/auto-resume-window` (15 minutes, `0` off) of the reeve's end, the offer is automatic: the
 liege's first message there, whatever it says, resumes the reeve and is then answered as normal,
 save `fresh`, which turns it down, and a resume naming another reeve. A pane reeve still alive by its

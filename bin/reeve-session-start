@@ -909,7 +909,7 @@ if [ "$offer" = yes ]; then
     else
       line="$name was here: your first message resumes it. Say fresh to start plain."
     fi
-    ctx="$ctx Nothing was taken yet, and this session is not the reeve yet. Auto-resume: it ended in this same pane inside config/auto-resume-window, so the liege's first message here resumes it, whatever it says, unless it is fresh. That message comes with a note saying so: then run $BIN/reeve-session-start --resume $(printf '%q' "$cwd"), follow what it prints, and answer the message itself as the reeve, not any other handoff or resume skill. If it is fresh, this session is not the reeve."
+    ctx="$ctx Nothing was taken yet, and this session is not the reeve yet. Auto-resume: it ended in this same pane inside config/auto-resume-window, so the liege's first message here resumes it, whatever it says, unless it is fresh or one naming another reeve. That message comes with a note saying so: then run $BIN/reeve-session-start --resume $(printf '%q' "$cwd"), follow what it prints, and answer the message itself as the reeve, not any other handoff or resume skill. Act only on that note: with no note, this session is not the reeve."
   else
     ctx="$ctx Nothing was taken, and this session is not the reeve. Only if the liege says resume, run $BIN/reeve-session-start --resume $(printf '%q' "$cwd") and follow what it prints, not any other handoff or resume skill. Otherwise leave it alone."
   fi

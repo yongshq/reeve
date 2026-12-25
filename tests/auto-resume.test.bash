@@ -19,6 +19,10 @@
 #      at the start, not the prompt; two copies of the route on one prompt say
 #      it once, the second slow included; a session with no offer writes
 #      nothing
+#   6. the second review: the second copy never moves the offer (the opposite
+#      race); the names read once, not per record; the start context says to
+#      act only on the note; the offered reeve's former name is its own; the
+#      say-resume offer reads "resume please" as the auto path does
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 END="$ROOT/bin/reeve-session-end"
 START="$ROOT/bin/reeve-session-start"
@@ -350,6 +354,117 @@ before=$(find "$REEVE_HOME" | sort)
 OUT=$(prompt stranger hi | env $H "$ROUTE" 2>&1); RC=$?
 ck_eq '5 no offer on record: nothing, exit 0' "$OUT|$RC" '|0'
 ck_eq '5 ... nothing written' "$(find "$REEVE_HOME" | sort)" "$before"
+
+echo '--- 6. the second review ---'
+# 6a. The opposite race: the second copy must never move the offer. Copy L
+# reads the auto line and is held at its first sed (the prompt's field); copy W
+# then takes the auto line, puts the offer back, and is held at phrase()'s
+# `tr -d`; L is let on to its offer check (`sed -n 2p`) and held there; W is
+# let go to its --check, then L. Exactly one note, the offer kept.
+mkdir -p "$SCRATCH/g6"
+for c in sed tr; do
+  real=$(command -v "$c")
+  cat > "$SCRATCH/g6/$c" <<GATE
+#!/usr/bin/env bash
+g=''
+case "\${GATE_TAG:-}:$c:\$*" in
+  L:sed:*'"prompt"'*) g=L1 ;;
+  L:sed:'-n 2p '*)    g=L2 ;;
+  W:tr:"-d '.!")      g=W1 ;;
+esac
+if [ -n "\$g" ] && [ ! -e "$SCRATCH/g6.open.\$g" ]; then
+  : > "$SCRATCH/g6.reached.\$g"
+  n=0; while [ ! -e "$SCRATCH/g6.open.\$g" ] && [ \$n -lt 200 ]; do sleep 0.05; n=\$((n + 1)); done
+fi
+exec "$real" "\$@"
+GATE
+  chmod +x "$SCRATCH/g6/$c"
+done
+# await <gate> <pid>: until the gate is reached or the copy has exited
+await() { local n=0; while [ ! -e "$SCRATCH/g6.reached.$1" ] && kill -0 "$2" 2>/dev/null && [ $n -lt 200 ]; do sleep 0.05; n=$((n + 1)); done; }
+pane_trail home6a
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+in=$(prompt new hi)
+printf '%s' "$in" | env PATH="$SCRATCH/g6:$PATH" GATE_TAG=L $H "$ROUTE" > "$SCRATCH/rL" 2>&1 & pl=$!
+await L1 "$pl"
+printf '%s' "$in" | env PATH="$SCRATCH/g6:$PATH" GATE_TAG=W $H "$ROUTE" > "$SCRATCH/rW" 2>&1 & pw=$!
+await W1 "$pw"
+: > "$SCRATCH/g6.open.L1"; await L2 "$pl"
+: > "$SCRATCH/g6.open.W1"; wait "$pw"
+: > "$SCRATCH/g6.open.L2"; wait "$pl"
+ck_eq '6a L held after reading auto, W held after taking it' "$(ls "$SCRATCH"/g6.reached.L1 "$SCRATCH"/g6.reached.W1 2>/dev/null | wc -l | tr -d ' ')" 2
+ck_eq '6a the opposite race: one note' "$(cat "$SCRATCH/rL" "$SCRATCH/rW" | grep -c 'Reeve auto-resume:')" 1
+ck_eq '6a ... the offer kept, the auto line gone' "$(offer_of new)" 'old offered'
+ck_eq '6a ... no leftovers' "$(ls "$REEVE_HOME/state/sessions/new" | grep -c 'offer\.')" 0
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_eq '6a ... a second "hi": not routed' "$OUT" ''
+
+# 6b. The names of every record are read once, never per record: the names
+# lowered for "resume please" take as many processes for 300 records as for 2.
+mkdir -p "$SCRATCH/count"
+real_tr=$(command -v tr)
+cat > "$SCRATCH/count/tr" <<CT
+#!/usr/bin/env bash
+[ "\$*" = '[:upper:] [:lower:]' ] && printf 'x\n' >> "\$TR_LOG"
+exec "$real_tr" "\$@"
+CT
+chmod +x "$SCRATCH/count/tr"
+trs() { # trs <home> <records>: TRS, the lowering trs of one auto "resume please",
+  # SECS its seconds, OUT what it printed
+  pane_trail "$1"
+  local i=0 s0; while [ $i -lt "$2" ]; do
+    mkdir "$REEVE_HOME/state/sessions/r$i"; printf 'Name%s\n' "$i" > "$REEVE_HOME/state/sessions/r$i/name"; i=$((i + 1))
+  done
+  hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+  : > "$SCRATCH/tr.$1"
+  s0=$(date +%s)
+  OUT=$(prompt new 'resume please' | env PATH="$SCRATCH/count:$PATH" TR_LOG="$SCRATCH/tr.$1" $H "$ROUTE" 2>&1)
+  SECS=$(( $(date +%s) - s0 ))
+  TRS=$(wc -l < "$SCRATCH/tr.$1" | tr -d ' ')
+}
+trs home6b1 2; few=$TRS
+trs home6b2 300
+ck_has '6b 300 records, "resume please": routed' "$OUT" 'reeve Aldric (session old)'
+ck_eq '6b ... no process per record' "$TRS" "$few"
+# Measured, not asserted (a loaded machine is no failure): 3 to 5s here with
+# this, most of it --check, against 13s before, inside the 10s hook timeout.
+printf 'info  6b: the route took %ss over 300 records\n' "$SECS"
+
+# 6c. The start context: a first message naming another reeve is no resume,
+# and without the route's note this session is not the reeve.
+pane_trail home6c
+C=$(ctx_of "$(hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)")
+ck_has '6c the context: or one naming another reeve' "$C" 'whatever it says, unless it is fresh or one naming another reeve.'
+ck_has '6c ... act only on the note' "$C" 'Act only on that note: with no note, this session is not the reeve.'
+
+# 6d. A name the offered reeve itself once held is that reeve's, auto or not.
+pane_trail home6d
+printf 'Edwin\nAldric\n' > "$REEVE_HOME/state/sessions/old/names"
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+OUT=$(prompt new 'continue Edwin' | env $H "$ROUTE" 2>&1)
+ck_has '6d "continue Edwin", Aldric once Edwin, auto: routed' "$OUT" 'Reeve auto-resume:'
+ck_has '6d ... to Aldric' "$OUT" 'reeve Aldric (session old)'
+pane_trail home6d2
+printf 'Edwin\nAldric\n' > "$REEVE_HOME/state/sessions/old/names"
+printf '0\n' > "$REEVE_HOME/config/auto-resume-window"
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+OUT=$(prompt new 'continue Edwin' | env $H "$ROUTE" 2>&1)
+ck_has '6d "continue Edwin", say-resume: routed' "$OUT" 'Reeve resume: the liege'"'"'s "resume" here means reeve Aldric'
+
+# 6e. The say-resume offer reads a phrase as the auto path does: a word no
+# record carries names nobody, one another record carries is that reeve's.
+pane_trail home6e
+reeve bran Bran "$NOW"
+printf '0\n' > "$REEVE_HOME/config/auto-resume-window"
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+for p in 'resume please' 'continue now' 'Continue, thanks!'; do
+  OUT=$(prompt new "$p" | env $H "$ROUTE" 2>&1)
+  ck_has "6e say-resume [$p]: routed" "$OUT" 'Reeve resume: the liege'"'"'s "resume" here means reeve Aldric'
+done
+OUT=$(prompt new 'continue Bran' | env $H "$ROUTE" 2>&1)
+ck_eq '6e say-resume [continue Bran], a Bran record: not routed' "$OUT" ''
+OUT=$(prompt new 'hi' | env $H "$ROUTE" 2>&1)
+ck_eq '6e say-resume [hi]: not routed' "$OUT" ''
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

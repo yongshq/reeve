@@ -183,8 +183,11 @@ once: the whole context, or the carry's result once it has landed.
 
 After an exit, the session that comes
 straight after a reeve there is offered it (`<Name> was here, say resume to pick up`), and a bare
-`resume` or `continue` in that session (`let's continue <Name>` too, the name the offered one's) is
-routed to `reeve-session-start --resume`. A reeve killed or crashed
+`resume` or `continue` in that session is routed to `reeve-session-start --resume`, as is one
+followed by a single word that names no other reeve: the offered reeve's name, or any name its
+record held (`let's continue <Name>`), or a word no session record carries as a name (`resume
+please`, `continue now`). A word some other record carries (`continue Bran` in Aldric's pane) asks
+for that reeve, and is not routed. A reeve killed or crashed
 leaves no trail, so its pane's record stands in for one. Inside `config/session-stale` of its last
 heartbeat, a session reopened in that pane cannot tell the reeve's crash restart from a claude
 nested inside the live reeve. The crash restart is favoured: it is offered and routed, the offer
@@ -205,10 +208,9 @@ the offer reads `<Name> was here: your first message resumes it. Say fresh to st
 records `auto` as the offer's second line. The route then sends the first prompt, any message but
 `fresh` or one naming another reeve, to `reeve-session-start --resume` under the same `--check`
 guards, its note telling the session to answer that message itself once resumed rather than drop
-it. A resume phrase names another reeve only when its one word after the phrase is a name some
-session record carries and not the offered reeve's (`continue Bran` in Aldric's pane): that one is
-not routed. Any other word (`resume please`, `continue now`) names nobody, and the message is
-routed. `fresh` (alone, any case, trailing `.` or `!`) turns it down: the offer becomes `declined`,
+it. A resume phrase naming another reeve, as above, is not routed; any other is. The session's
+start context says to act only on that note: a first message that comes without one (another
+reeve named, or a hook that never answered) leaves the session plain. `fresh` (alone, any case, trailing `.` or `!`) turns it down: the offer becomes `declined`,
 so neither a later `resume` in that session nor the next session in the pane is routed to that
 reeve. Only the first prompt is ever auto-routed, whatever came of it: later ones route by a
 resume phrase alone, as above. A pane reeve still alive by its heartbeat is routed the same way, and
