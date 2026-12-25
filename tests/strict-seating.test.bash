@@ -23,6 +23,7 @@
 #   8. a holder whose server socket is gone frees its workspace and its group
 #   9. two reeves an older version seated together: the later one is the rival,
 #      through the earlier one's /clear and restart; one seated in its gap is not
+#  10. a harness stamp reads alike whatever the reader's zone and locale
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 N="$ROOT/bin/reeve-name"
 ADOPT="$ROOT/bin/reeve-adopt"
@@ -395,6 +396,26 @@ eq "9 a restart after a reeve took the workspace in its gap is refused" "1" "$rc
 has "9 by the one that took it" "$out" "reeve Bran (session y) already holds this workspace"
 as y "$HY" w1:p2 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
 eq "9 which keeps its seat" "0" "$rc"
+
+printf '\n--- 10. the harness stamp reads alike in any zone and locale ---\n'
+fresh stamp
+harness; HS=$H
+mkdir -p "$(SESS s)"
+bash -c '. "$1"; harness_stamp "$2"' _ "$LIB" "$HS" > "$(SESS s)/harness-pid"
+eq "10 written here, read here: alive" "alive" "$(bash -c '. "$1"; harness_state s' _ "$LIB")"
+eq "10 read in UTC: alive" "alive" "$(TZ=UTC bash -c '. "$1"; harness_state s' _ "$LIB")"
+eq "10 read in another zone: alive" "alive" "$(TZ=Asia/Tokyo bash -c '. "$1"; harness_state s' _ "$LIB")"
+eq "10 read in another locale: alive" "alive" "$(LC_ALL=fr_FR.UTF-8 bash -c '. "$1"; harness_state s' _ "$LIB")"
+# A stamp in the form written before: the writer's own zone and locale.
+printf '%s %s\n' "$HS" "$(TZ=Asia/Tokyo ps -o lstart= -p "$HS" | tr -s ' \t' ' ' | sed 's/^ //; s/ $//')" \
+  > "$(SESS s)/harness-pid"
+if [ "$(cat "$(SESS s)/harness-pid")" != "$(bash -c '. "$1"; harness_stamp "$2"' _ "$LIB" "$HS")" ]; then
+  PASS=$((PASS+1)); printf 'ok    10 the older form differs from the new\n'
+else FAIL=$((FAIL+1)); printf 'FAIL  10 the older form differs from the new\n'; fi
+eq "10 an older stamp still reads alive to a reader in its zone" "alive" \
+   "$(TZ=Asia/Tokyo bash -c '. "$1"; harness_state s' _ "$LIB")"
+kill "$HS" 2>/dev/null; wait "$HS" 2>/dev/null
+eq "10 and gone once its harness is" "gone" "$(TZ=Asia/Tokyo bash -c '. "$1"; harness_state s' _ "$LIB")"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

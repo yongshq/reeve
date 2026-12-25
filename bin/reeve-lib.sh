@@ -933,11 +933,19 @@ HARNESS_PS_EOF
   return 0
 }
 
-# harness_stamp <pid>   "<pid> <start time>" of a running process, or nothing.
+# harness_stamp <pid> [legacy]   "<pid> <start time>" of a running process, or
+# nothing. The start time in the C locale and UTC, so a reader whose TZ or
+# locale differs from the writer's reads the same text. `legacy` reads it in
+# the caller's own locale and zone instead: the form a stamp had before, which
+# harness_state still accepts, so a reeve that was running when the household
+# was upgraded is not read as gone.
 harness_stamp() {
   local t
   case $1 in ''|*[!0-9]*) return 0 ;; esac
-  t=$(ps -o lstart= -p "$1" 2>/dev/null | tr -s ' \t' ' ' | sed 's/^ //; s/ $//')
+  if [ "${2:-}" = legacy ]; then t=$(ps -o lstart= -p "$1" 2>/dev/null)
+  else t=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null)
+  fi
+  t=$(printf '%s\n' "$t" | tr -s ' \t' ' ' | sed 's/^ //; s/ $//')
   [ -n "$t" ] && printf '%s %s\n' "$1" "$t"
   return 0
 }
@@ -954,14 +962,18 @@ harness_recorded() {
 # harness_state <sid>   alive, gone or unknown: whether the harness that
 # session recorded still runs. Unknown for a record without one (written
 # before this existed, or by a process with no harness above it) and where ps
-# cannot answer: never a proof either way.
+# cannot answer: never a proof either way. A stamp in the older form, the
+# writer's own locale and zone, still matches when this reader's are the same.
 harness_state() {
   local l pid
   l=$(head -n 1 "$(session_dir "$1")/harness-pid" 2>/dev/null | tr -s ' \t' ' ' | sed 's/ $//')
   pid=${l%% *}
   case $pid in ''|*[!0-9]*) printf 'unknown\n'; return 0 ;; esac
   command -v ps >/dev/null 2>&1 || { printf 'unknown\n'; return 0; }
-  if [ "$(harness_stamp "$pid")" = "$l" ]; then printf 'alive\n'; else printf 'gone\n'; fi
+  if [ "$(harness_stamp "$pid")" = "$l" ] || [ "$(harness_stamp "$pid" legacy)" = "$l" ]; then
+    printf 'alive\n'
+  else printf 'gone\n'
+  fi
 }
 
 # harness_store <sid>   record the harness this process runs under, unless the
