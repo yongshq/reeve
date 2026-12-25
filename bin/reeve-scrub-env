@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Run a command with every variable that ties a process to a live multiplexer
+# or reeve session taken away, so an ad hoc run of a household script reaches
+# no live server and speaks for no live reeve.
+#
+# Usage:
+#   reeve-scrub-env <cmd> [args...]
+#   reeve-scrub-env env REEVE_HOME="$tmp/home" HALL_BIN_PATH="$stub" bin/reeve-name
+#
+# Unset: every HALL_* and HERDR_* variable, REEVE_HALL_* and REEVE_HERDR_*
+# (which name a server too), REEVE_BACKEND, REEVE_SESSION, REEVE_NAME,
+# REEVE_HAND, REEVE_ROOT and CLAUDE_CODE_SESSION_ID. Then it execs <cmd>, so
+# its exit status is the command's. Anything the run needs, a stub binary, a
+# throwaway REEVE_HOME, goes back in after it, through `env`, as above.
+#
+# Why: a hand's repro stripped some of hall's variables and kept HERDR_ENV,
+# REEVE_BACKEND and HALL_BIN_PATH, and the household's naming code reached the
+# liege's live hall and made two workspaces there. Stripping by hand misses
+# one; this strips them all.
+#
+# Exit: the command's, or 2 with no command.
+
+case ${1:-} in
+  -h|--help)
+    awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
+  '') printf 'reeve: usage: reeve-scrub-env <cmd> [args...]\n' >&2; exit 2 ;;
+esac
+
+while IFS= read -r v; do
+  case $v in
+    HALL_*|HERDR_*|REEVE_HALL_*|REEVE_HERDR_*) unset "$v" ;;
+  esac
+done < <(compgen -e)
+unset REEVE_BACKEND REEVE_SESSION REEVE_NAME REEVE_HAND REEVE_ROOT CLAUDE_CODE_SESSION_ID
+
+exec "$@"

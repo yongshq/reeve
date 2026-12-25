@@ -2,9 +2,12 @@
 # Run every test. Colocated with the code they cover, as the repo convention.
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 fail=0
+# Each suite through the scrub, so none inherits the pane it was started from:
+# a hall or herdr pane's server, or a reeve's session. A suite that needs one
+# sets its own.
 for t in "$ROOT"/tests/*.test.bash; do
   printf '\n=== %s ===\n' "$(basename "$t")"
-  bash "$t" || fail=$((fail+1))
+  "$ROOT/bin/reeve-scrub-env" bash "$t" || fail=$((fail+1))
 done
 printf '\n=== shell syntax ===\n'
 for f in "$ROOT"/bin/* "$ROOT"/backends/*.sh "$ROOT"/install.sh; do

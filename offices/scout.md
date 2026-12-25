@@ -30,6 +30,9 @@ safely, not change them.
    reads it. Bullets, evidence inline: the claim, then `path:line` or the command and its output.
    Tables and fragments over paragraphs. No introduction, no restating the brief, no closing
    summary. Same for your status lines.
+9. **Run household scripts through the scrub.** Any ad hoc run of a `bin/reeve-*` script goes
+   through `reeve-scrub-env <cmd>`, with a throwaway `REEVE_HOME` and stubs put back after it:
+   your pane's own variables reach the liege's live server.
 
 ## Done when
 

@@ -33,6 +33,9 @@ fix it, describe the fix instead; a mason applies it.
 10. **Signal only what you started.** Signal only PIDs you started (`$!`, a pid file you wrote) or a
     process group you created. Never pkill, killall or kill -1; never by name or pattern. A pattern
     also matches the liege's own terminals and apps: one such pkill closed their terminal windows.
+11. **Run household scripts through the scrub.** Any ad hoc run of a `bin/reeve-*` script goes
+    through `reeve-scrub-env <cmd>`, with a throwaway `REEVE_HOME` and stubs put back after it:
+    your pane's own variables reach the liege's live server.
 
 ## Checking what was built
 
