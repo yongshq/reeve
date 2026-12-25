@@ -106,5 +106,25 @@ STUB_KILL_OK=1 td three
 eq  "4 it tears down"                                      "$RC" 0
 eq  "4 and clears the endpoint"                            "$(meta three target)" ""
 
+echo "--- 5. a sweep, the kill refused ---"
+# The sweep reads a teardown's output only to say what it did: a landed copy
+# removed with its kill refused is cleaned, and the endpoint it kept is said,
+# never dropped behind `cleaned:`.
+made() { printf 'branchMade=%s\n' "$(. "$ROOT/bin/reeve-lib.sh"; branch_birth "$repo" "fix/$1")" \
+           >> "$REEVE_HOME/state/$1.meta"; }
+scene four; made four
+OUT=$("$ROOT/bin/reeve-teardown" --sweep "$repo" 2>&1); RC=$?
+eq  "5 the sweep exits 0"                                  "$RC" 0
+has "5 it cleans the landed copy"                          "$OUT" "cleaned: four"
+has "5 and says the endpoint it kept"                      "$OUT" "kept endpoint: four stub:four: could not close its session, so the record keeps it"
+eq  "5 once"                                               "$(printf '%s\n' "$OUT" | grep -c '^kept endpoint:')" 1
+eq  "5 which the record keeps"                             "$(meta four target)" "stub:four"
+
+echo "--- 6. a sweep, the kill goes through ---"
+scene five; made five
+OUT=$(STUB_KILL_OK=1 "$ROOT/bin/reeve-teardown" --sweep "$repo" 2>&1); RC=$?
+has "6 it cleans the landed copy"                          "$OUT" "cleaned: five"
+nas "6 and keeps no endpoint"                              "$OUT" "kept endpoint:"
+
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

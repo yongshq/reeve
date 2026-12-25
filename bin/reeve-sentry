@@ -424,10 +424,13 @@ reap_one() {
     else
       say ' [session %s, copy kept%s]\n' "$sess" "$left"
     fi
+  # A 0 is the copy removed, not the session freed: a kill the backend refused
+  # still lets a landed copy go, and keeps the endpoint in the record, so the
+  # session is said as read above, never assumed.
   elif [ "$rc" = 0 ] && [ -z "$dropped_was" ] && [ -n "$(meta_get "$i" branchDropped '')" ]; then
-    say ' [session freed, copy removed, landed branch %s dropped]\n' "$(meta_get "$i" branch '')"
+    say ' [session %s, copy removed, landed branch %s dropped]\n' "$sess" "$(meta_get "$i" branch '')"
   elif [ "$rc" = 0 ]; then
-    say ' [session freed, copy removed]\n'
+    say ' [session %s, copy removed]\n' "$sess"
   else
     say ' [session %s%s]\n' "$sess" "$left"
   fi

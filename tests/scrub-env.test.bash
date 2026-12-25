@@ -55,5 +55,17 @@ eq  "4 as does env -u REEVE_HOME"                      "$(HOME="$T/fakehome" "$S
 eq  "4 and env -i"                                     "$(HOME="$T/fakehome" "$S" env -i sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
 eq  "4 the last REEVE_HOME= wins, as env's does"       "$(HOME="$T/fakehome" "$S" env REEVE_HOME="$T/throw" REEVE_HOME="$T/fakehome/.reeve" true 2>/dev/null; echo "rc=$?")" "rc=2"
 
+# env forms it does not read refuse, rather than let the outer throwaway home
+# vouch for a command whose env unsets it or points it at the live home.
+for form in "-uREEVE_HOME" "-iv" "-vi" "-v REEVE_HOME=$T/fakehome/.reeve" \
+            "-P /bin REEVE_HOME=$T/fakehome/.reeve" "-- REEVE_HOME=$T/fakehome/.reeve"; do
+  # shellcheck disable=SC2086
+  out=$(HOME="$T/fakehome" "$S" env $form sh -c 'echo ran' 2>"$T/err"); rc=$?
+  eq  "5 env $form refuses, rc 2"                     "$rc:$out" "2:"
+done
+has "5 naming the option it did not read"              "$(cat "$T/err")" "env option -- is not one it reads"
+eq  "5 the forms it reads still run"                  "$(HOME="$T/fakehome" "$S" env -u BAR FOO=1 sh -c 'echo ran' 2>/dev/null)" ran
+eq  "5 a lone - still reads as env -i"                 "$(HOME="$T/fakehome" "$S" env - sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -378,6 +378,16 @@ sweep() { # sweep <holding> <dry yes|no> [<onto>]
     [ -n "$o" ] && [ "$(printf '%s\n' "$o" | grep -cv '^- ')" = 0 ]
   }
   or_list() { local a=$1; shift; printf '%s' "$a"; [ $# -eq 0 ] || printf ' or %s' "$@"; }
+  # kept_endpoints <id> <teardown output>   a teardown that went through can
+  # still have had its kill refused: it removes a landed copy and keeps the
+  # endpoint in the record. `cleaned:` alone would read as the session freed.
+  kept_endpoints() {
+    local e
+    printf '%s\n' "$2" | sed -n 's/.*could not close the endpoint \(.*\), so the record keeps it.*/\1/p' \
+      | awk '!seen[$0]++' | while IFS= read -r e; do
+        printf 'kept endpoint: %s %s: could not close its session, so the record keeps it\n' "$1" "$e"
+      done
+  }
   repo=$(resolve_holding_path "$holding") \
     || die "'$holding' is not a registered holding or a git repository"
   repo_p=$(cd "$repo" && pwd -P)
@@ -503,6 +513,7 @@ SW_EOF
         kept "$i" "$br" "cleanup refused: ${why:-exit $rc}"; continue
       fi
       printf 'cleaned: %s\n' "$i"; n_clean=$((n_clean + 1))
+      kept_endpoints "$i" "$out"
       if git -C "$repo" rev-parse --verify --quiet "refs/heads/$br" >/dev/null 2>&1; then
         kept "$i" "$br" "git refused to delete it"
       else printf 'dropped: %s\n' "$br"; n_drop=$((n_drop + 1)); fi
@@ -526,6 +537,7 @@ SW_EOF
         continue
       fi
       printf 'cleaned: %s\n' "$i"; n_clean=$((n_clean + 1))
+      kept_endpoints "$i" "$out"
       printf 'dropped: %s (landed under other commit ids)\n' "$br"; n_drop=$((n_drop + 1))
     fi
   done

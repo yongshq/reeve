@@ -389,9 +389,11 @@ cat > "$FAKEBIN/reeve-teardown" <<'STUBTD'
 #!/usr/bin/env bash
 meta="$REEVE_HOME/state/$1.meta"
 case $STUB_TD in
-  late|unlanded) sed 's/^target=.*/target=/' "$meta" > "$meta.t" && mv "$meta.t" "$meta" ;;
+  late|unlanded|freed) sed 's/^target=.*/target=/' "$meta" > "$meta.t" && mv "$meta.t" "$meta" ;;
 esac
 case $STUB_TD in
+  freed) exit 0 ;;
+  killrefused) printf 'reeve: warning: could not close the endpoint stub:1, so the record keeps it\n' >&2; exit 0 ;;
   lock) printf 'reeve: could not take the lock\n' >&2; exit 4 ;;
   unlanded) printf 'reeve: REFUSED to tear down %s\n  feat/z has 2 commit(s) that main does not have.\n' \
           "$1" >&2
@@ -471,6 +473,17 @@ has "11 an unlanded branch with no copy on disk is still kept" \
   "$OUT" "[session freed, feat/z kept with ? commit(s)]"
 nas "11 and never claims the copy was removed"  "$OUT" "copy removed"
 nas "11 nor calls it refused"                   "$OUT" "refused"
+
+# A teardown that went through says the copy removed, and the session as the
+# record and the backend have it: a kill the backend refused keeps target=,
+# with the hand still at it, and that is never called freed.
+errand tdok sess-R "working: x" "done: finished"
+OUT=$(td_watch tdok freed)
+has "11 a teardown that closed the session says freed" "$OUT" "[session freed, copy removed]"
+errand tdkr sess-R "working: x" "done: finished"
+OUT=$(td_watch tdkr killrefused)
+has "11 a teardown whose kill was refused says the session kept" "$OUT" "[session kept, copy removed]"
+nas "11 and never that it was freed"            "$OUT" "session freed"
 
 echo "--- 12. an --all watch never spends the owner's wake ---"
 # It moved the owner's cursor, so another reeve's --all watch said bbb's done

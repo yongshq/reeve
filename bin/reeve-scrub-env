@@ -25,7 +25,8 @@
 # liege's live hall and made two workspaces there. Stripping by hand misses
 # one; this strips them all.
 #
-# Exit: the command's, or 2 with no command or no throwaway REEVE_HOME.
+# Exit: the command's, or 2 with no command, no throwaway REEVE_HOME, or a
+# leading `env` option it does not read.
 
 case ${1:-} in
   -h|--help)
@@ -34,8 +35,11 @@ case ${1:-} in
 esac
 
 # The REEVE_HOME the command will see: this one, unless a leading `env` sets
-# or unsets it. Only env's plain forms are read; any other option ends the
-# scan, which leaves the answer as it stood.
+# or unsets it. Only env's plain forms are read: NAME=value, -u NAME,
+# --unset NAME, -i, --ignore-environment and a lone -. Any other option
+# refuses: one it does not read (-uNAME, -iv, -v, -P <dir>, --) can unset
+# REEVE_HOME or set it to the live home, and the answer as it stood would
+# vouch for a run it never saw.
 home=${REEVE_HOME-}; home_set=${REEVE_HOME+set}
 if [ "$1" = env ]; then
   skip=''
@@ -48,7 +52,8 @@ if [ "$1" = env ]; then
       REEVE_HOME=*) home=${a#REEVE_HOME=}; home_set=set ;;
       -u|--unset) skip=1 ;;
       -i|--ignore-environment|-) home=''; home_set='' ;;
-      -*) break ;;
+      -*) printf 'reeve: reeve-scrub-env refused: env option %s is not one it reads, so it cannot tell which REEVE_HOME the command gets. set REEVE_HOME before the scrub, or put it back with env REEVE_HOME=<dir>\n' "$a" >&2
+          exit 2 ;;
       *=*) ;;
       *) break ;;
     esac
