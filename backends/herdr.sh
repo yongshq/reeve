@@ -176,10 +176,16 @@ reeve_backend_herdr_ensure_group() {
   # Except under REEVE_GROUP_KEEP, which says the known group still holds hands
   # of this reeve's: a reeve that moved to another workspace keeps sending its
   # hands to the one they are in, until none are left there.
+  #
+  # REEVE_GROUP_NO_CREATE=1, which reeve-name's label sets, relabels the own or
+  # known workspace and never makes one: rc 1 instead. Making the group is
+  # dispatch's. A create is said on stderr, with its server, so a stray one is
+  # seen rather than found later in the sidebar.
   local label=$1 known=${2:-} ws out sock cur
   shift; [ $# -gt 0 ] && shift
   sock=$(_h_sock)
-  [ -n "$sock" ] || echo "herdr: session $(_h_session) lists no socket path, so no workspace can be reused and $label gets a new one" >&2
+  [ -n "$sock" ] || [ -n "${REEVE_GROUP_NO_CREATE:-}" ] \
+    || echo "herdr: session $(_h_session) lists no socket path, so no workspace can be reused and $label gets a new one" >&2
   if [ -n "${REEVE_GROUP_KEEP:-}" ] && out=$(_h_known_group "$label" "$known" "$sock" "$@" 2>/dev/null); then
     printf '%s\n' "$out"; return 0
   fi
@@ -194,9 +200,12 @@ reeve_backend_herdr_ensure_group() {
     fi
   fi
   _h_known_group "$label" "$known" "$sock" "$@" && return 0
+  [ -z "${REEVE_GROUP_NO_CREATE:-}" ] \
+    || { echo "herdr: no workspace of this reeve's to label $label, and none is made here" >&2; return 1; }
   out=$(_h workspace create --cwd "${HOME:-$PWD}" --label "$label" --no-focus) || return 1
   ws=$(printf '%s' "$out" | jq -r '.result.workspace.workspace_id // .result.workspace_id // empty' 2>/dev/null)
   [ -n "$ws" ] || { echo "herdr: workspace create returned no id" >&2; return 1; }
+  echo "herdr: created workspace $ws for $label on ${sock:-session $(_h_session)}" >&2
   printf '%s%s\n' "$ws" "${sock:+@$sock}"
 }
 

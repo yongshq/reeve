@@ -309,10 +309,16 @@ has "10 the first reeve takes its own workspace"             "$(calls)" "workspa
 eq  "10 and keeps it, with its server"                       "$(cat "$SESS/r1/group.herdr")" "w61$S"
 out=$(inherdr r2 w61:p2 w61)
 nas "10 a second reeve in that workspace does not rename it" "$(calls)" "workspace rename w61"
-has "10 it gets a workspace of its own, under its own name"  "$(calls)" "workspace create --cwd $HOME --label $out --no-focus"
-eq  "10 kept as its own"                                     "$(cat "$SESS/r2/group.herdr")" "wNEW$S"
-eq  "10 and it says why, in one line"                        "$(grep -c 'belongs to another live reeve' "$SCRATCH/err")" 1
+nas "10 nor does reeve-name make it one: dispatch does"      "$(calls)" "workspace create"
+eq  "10 so it keeps no group yet"                            "$([ -f "$SESS/r2/group.herdr" ] && echo kept || echo none)" none
+eq  "10 and it says so, in one line"                         "$(grep -c 'its next dispatch makes one' "$SCRATCH/err")" 1
 has "10 the holder's pane is asked of its own server"        "$(calls)" "pane get w61:p1 --session stub"
+: > "$LOG"
+out=$(env HERDR_SOCKET_PATH="$STUB_SOCK" HERDR_WORKSPACE_ID=w61 REEVE_SESSION=r2 \
+        bash -c '. "$1/bin/reeve-lib.sh"; reeve_group "$1/bin" herdr "$2"' _ "$ROOT" "$(cat "$SESS/r2/name")" 2>"$SCRATCH/err")
+has "10 its dispatch makes one, under its own name"          "$(calls)" "workspace create --cwd $HOME --label $(cat "$SESS/r2/name") --no-focus"
+eq  "10 kept as its own"                                     "$(cat "$SESS/r2/group.herdr")" "wNEW$S"
+has "10 and the create is said, with its server"             "$(cat "$SCRATCH/err")" "herdr: created workspace wNEW for $(cat "$SESS/r2/name") on $STUB_SOCK"
 
 # Taking over: only once the holder's pane is closed, whatever its heartbeat.
 printf '1\n' > "$SESS/r1/seen"
@@ -331,7 +337,10 @@ printf '%s\n' "$(date +%s)" > "$SESS/r1/seen"
 out=$(STUB_PANES='w61:p2 w61:p3' inherdr r3 w61:p3 w61)
 has "10 a closed pane frees it, however fresh the heartbeat" "$(calls)" "workspace rename w61 $out --session stub"
 eq  "10 and the taker keeps it"                              "$(cat "$SESS/r3/group.herdr")" "w61$S"
-rm -rf "$SESS/r1" "$SESS/r2" "$SESS/r3"
+# A hall pane carries HERDR_ENV too: that is not a herdr pane of its own.
+out=$(HALL_ENV=1 REEVE_BACKEND=herdr STUB_PANES='w61:p4' inherdr r4 w61:p4 w61)
+eq  "10 HERDR_ENV beside HALL_ENV labels no herdr workspace" "$(grep -E '^(workspace|tab) (create|rename)' "$LOG")" ''
+rm -rf "$SESS/r1" "$SESS/r2" "$SESS/r3" "$SESS/r4"
 
 # /clear: a new session id on the same pane takes the name, and its group, even
 # where there is no own workspace to fall back on.
@@ -352,7 +361,9 @@ has "10 and its workspace is not held against it"            "$(calls)" "workspa
 rm -rf "$SESS/new"
 out=$(inherdr new w9:p1 '')
 nas "10 an old bare group id is not reused"                  "$(calls)" "workspace get w7"
-eq  "10 a new one is made instead"                           "$(cat "$SESS/new/group.herdr" 2>/dev/null)" "wNEW$S"
+nas "10 and reeve-name makes none in its place"              "$(calls)" "workspace create"
+out=$(REEVE_SESSION=new bash -c '. "$1/bin/reeve-lib.sh"; reeve_group "$1/bin" herdr Merek' _ "$ROOT" 2>/dev/null)
+eq  "10 the next dispatch makes a new one instead"           "$(cat "$SESS/new/group.herdr" 2>/dev/null)" "wNEW$S"
 rm -rf "$SESS/old" "$SESS/new"
 
 # claim: a handoff's name brings the group that name kept.

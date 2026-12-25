@@ -61,12 +61,44 @@ _h_place() {
   _h_sessions | jq -r '.[]? | select(.default == true) | .name // empty' 2>/dev/null | head -1
 }
 
+# _h_reads <command> <subcommand>   0 when the hall call only reads.
+# An allowlist, so a call not named here counts as one that changes the server.
+_h_reads() {
+  case "$1 ${2:-}" in
+    'pane get'|'pane list'|'pane read'|'pane process-info'|'tab get'|'tab list' \
+    |'workspace get'|'workspace list'|'worktree list'|'agent explain'|'agent get' \
+    |'agent wait'|'status server'|'session list') return 0 ;;
+  esac
+  return 1
+}
+
+# _h_sock_for <args...>   the socket this call goes to, or a refusal on stderr
+# and rc 1. A read may go to the default session, for a reeve outside hall
+# asking after its hands. A call that changes the server goes only to a socket
+# named by $REEVE_HALL_SOCKET or $HALL_SOCKET_PATH: a script run with hall's
+# variables stripped, a repro over a throwaway home, means to reach no server,
+# and the default session is the liege's live one. That fallback made the
+# ghost workspaces.
+_h_sock_for() {
+  local sock
+  if _h_reads "$@"; then
+    sock=$(_h_sock)
+  else
+    sock=${REEVE_HALL_SOCKET:-${HALL_SOCKET_PATH:-}}
+    [ -n "$sock" ] || {
+      echo "hall: $1 ${2:-} refused: it changes the server and no socket is named, so it is not sent to the default session. set REEVE_HALL_SOCKET, or run inside a hall pane" >&2
+      return 1
+    }
+  fi
+  [ -n "$sock" ] || { echo "hall: no running server found" >&2; return 1; }
+  printf '%s\n' "$sock"
+}
+
 _h() {
   # Every call names its server, as herdr.sh's does, by socket here: picking
   # the wrong server means mutating panes that belong to someone else's work.
   local sock
-  sock=$(_h_sock)
-  [ -n "$sock" ] || { echo "hall: no running server found" >&2; return 1; }
+  sock=$(_h_sock_for "$@") || return 1
   _h_at "$sock" "$@" 2>/dev/null
 }
 
@@ -75,8 +107,7 @@ _h() {
 # failure the caller reports rather than absorbs.
 _h_said() {
   local sock err rc out why
-  sock=$(_h_sock)
-  [ -n "$sock" ] || { echo "hall: no running server found" >&2; return 1; }
+  sock=$(_h_sock_for "$@") || return 1
   err=$(mktemp "${TMPDIR:-/tmp}/reeve-hall.XXXXXX") || { _h "$@"; return; }
   out=$(_h_at "$sock" "$@" 2>"$err"); rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -245,10 +276,14 @@ reeve_backend_hall_ensure_group() {
   # runs inside hall on this same server; then the known one; then a fresh one.
   # A held id is never renamed, nested into or reused, a hand never takes the
   # workspace it sits in, and REEVE_GROUP_KEEP prefers the known group.
+  # REEVE_GROUP_NO_CREATE=1 (reeve-name's label) relabels the own or known
+  # workspace and never makes one: rc 1 instead. The create is said on stderr,
+  # with its server, so a stray one is seen.
   local label=$1 known=${2:-} ws out sock cur
   shift; [ $# -gt 0 ] && shift
   sock=$(_h_sock)
-  [ -n "$sock" ] || echo "hall: no server socket found, so no workspace can be reused and $label gets a new one" >&2
+  [ -n "$sock" ] || [ -n "${REEVE_GROUP_NO_CREATE:-}" ] \
+    || echo "hall: no server socket found, so no workspace can be reused and $label gets a new one" >&2
   if [ -n "${REEVE_GROUP_KEEP:-}" ] && out=$(_h_known_group "$label" "$known" "$sock" "$@" 2>/dev/null); then
     printf '%s\n' "$out"; return 0
   fi
@@ -263,9 +298,12 @@ reeve_backend_hall_ensure_group() {
     fi
   fi
   _h_known_group "$label" "$known" "$sock" "$@" && return 0
+  [ -z "${REEVE_GROUP_NO_CREATE:-}" ] \
+    || { echo "hall: no workspace of this reeve's to label $label, and none is made here" >&2; return 1; }
   out=$(_h workspace create --cwd "${HOME:-$PWD}" --label "$label" --no-focus) || return 1
   ws=$(printf '%s' "$out" | jq -r '.result.workspace.workspace_id // .result.workspace_id // empty' 2>/dev/null)
   [ -n "$ws" ] || { echo "hall: workspace create returned no id" >&2; return 1; }
+  echo "hall: created workspace $ws for $label on $sock" >&2
   printf '%s%s\n' "$ws" "${sock:+@$sock}"
 }
 

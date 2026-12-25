@@ -12,8 +12,9 @@ correctly if it does not.
 Two backends are shipped. herdr (`herdr.sh`) is the default outside hall. hall (`hall.sh`) is a copy of it that
 speaks only to hall, a multiplexer forked from herdr whose CLI keeps herdr's commands: it runs
 hall's own binary (`$HALL_BIN_PATH`, `$REEVE_HALL_BIN`, `config/hall-bin`, then `hall` on `PATH`),
-names its server by socket (`$REEVE_HALL_SOCKET`, `$HALL_SOCKET_PATH`, then the default session hall
-lists) and never by `--session`, and never runs `herdr` or reads `HERDR_*`. `REEVE_BACKEND=hall`
+names its server by socket (`$REEVE_HALL_SOCKET`, `$HALL_SOCKET_PATH`, then for a call that only reads
+the default session hall lists; a call that changes the server is refused without one of the two)
+and never by `--session`, and never runs `herdr` or reads `HERDR_*`. `REEVE_BACKEND=hall`
 selects it; hall sets that in its own panes. Inside a hall pane (`HALL_ENV=1`) hall is also the
 default when no flag, `REEVE_BACKEND` or `config/backend` names one, so a pane that lost the
 variable still never reaches herdr. An errand keeps the backend its record names, so a herdr errand
@@ -72,7 +73,7 @@ the call, and every caller treats that refusal as a no and carries on.
 | Function | Arguments | Must print | Exit |
 |---|---|---|---|
 | `relabel` | `<target> <label>` | nothing, or the target to keep from now on | 0 if the endpoint now shows `<label>`. Used by `bin/reeve-adopt`, so an adopted hand carries its new reeve's name. A target whose identity holds its label is printed again with the new one |
-| `ensure_group` | `<label> [<known-id> [<held-id>...]]` | one line: a group id | 0 if the group exists and shows `<label>`. The reeve's own group: a herdr workspace. `<known-id>` is what an earlier call printed, to reuse while it is still there; it may be empty. Each `<held-id>` is a group another reeve holds, never relabelled, nested into or reused. Used by `bin/reeve-dispatch` and `bin/reeve-name` |
+| `ensure_group` | `<label> [<known-id> [<held-id>...]]` | one line: a group id | 0 if the group exists and shows `<label>`. The reeve's own group: a herdr workspace. `<known-id>` is what an earlier call printed, to reuse while it is still there; it may be empty. Each `<held-id>` is a group another reeve holds, never relabelled, nested into or reused. Under `REEVE_GROUP_NO_CREATE=1` it only relabels the own or known group, else rc 1, and makes none; a group it does make is said on stderr. Used by `bin/reeve-dispatch`, which may make one, and `bin/reeve-name`, which sets that and never does |
 | `label_own` | `<label>` | nothing | 0 if the endpoint this reeve itself runs in now shows `<label>`, its name. That one only, never any other, and never from a hand. herdr renames `$HERDR_TAB_ID`, hall `$HALL_TAB_ID`, only when it is on the server the backend talks to. Used by `bin/reeve-name` |
 | `pane_gone` | `<pane-id> <socket>` | nothing | 0 only when the server on `<socket>` answers that the pane is not there. Anything it cannot check is 1. Used to free a group whose reeve's pane has closed. Asked of the backend the pane's holder recorded in its session's `place`, herdr when it has none |
 | `pane_vacant` | `<pane-id> <socket>` | nothing | 0 only when that server answers that the pane is gone or runs no harness. 3 when it answers that a harness runs there. Anything it cannot check is 1. Every caller reads any non-zero as no; 3 only lets a refusal say the pane was asked. Used so a reeve that crashed stops holding its name |

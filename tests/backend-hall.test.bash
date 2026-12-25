@@ -193,7 +193,7 @@ nas "4 never HERDR_WORKSPACE_ID's"                          "$(calls)" "hwBOGUS"
 out=$(STUB_LABEL=Aldric STUB_WS='w7' h ensure_group Aldric "w7$S")
 eq  "4 outside hall, a known group still there is reused"   "$out" "w7$S"
 nas "4 without creating another"                            "$(calls)" "workspace create"
-out=$(STUB_WS='w7' h ensure_group Aldric "w7@/elsewhere.sock")
+out=$(REEVE_HALL_SOCKET=$STUB_SOCK STUB_WS='w7' h ensure_group Aldric "w7@/elsewhere.sock")
 eq  "4 a known id from another server is not reused"        "$out" "wNEW$S"
 out=$(REEVE_HAND=fix HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 STUB_WS='w61' h ensure_group Bran)
 eq  "4 a hand never takes the workspace it sits in"         "$out" "wNEW$S"
@@ -205,6 +205,9 @@ eq  "4 an own workspace on another server is not this one"  "$out" "w7$S"
 nas "4 and the same-numbered one here is not renamed"       "$(calls)" "workspace rename"
 
 echo "--- 5. create_endpoint, kill, relabel ---"
+# Each of these changes the server, so it needs one named (section 13): as
+# from a reeve outside hall that set REEVE_HALL_SOCKET.
+export REEVE_HALL_SOCKET=$STUB_SOCK
 PLAIN="$SCRATCH/plain"; mkdir -p "$PLAIN"
 out=$(h create_endpoint "$PLAIN" "Scout of Aldric" "w7$S")
 eq  "5 with a group, a three field target"                  "${out%%#*}" "w7|w7:p9|w7:t9"
@@ -269,6 +272,7 @@ nas "5 and only one"                                        "$(grep '^pane run '
 STUB_PANES='w7:p9' h send_text_submit 'w7|w7:p9|w7:t9' "hello hand"; rc=$?
 eq  "5 send_text_submit delivers"                           "$rc" 0
 eq  "5 its text goes unprefixed, no leading space"          "$(grep '^pane run ' "$LOG" | cut -d'|' -f1)" "pane run w7:p9 hello hand "
+unset REEVE_HALL_SOCKET
 
 echo "--- 6. label_own: its own tab only ---"
 export STUB_TABS='w61:t1'
@@ -372,6 +376,8 @@ sed -e 's/{INTENT}/x/' -e 's/{SPEC}/y/' "$f" > "$f.f" && mv "$f.f" "$f"
 : > "$LOG"
 OUT=$(lead REEVE_ROOT="$STUB" STUB_WS=wNEW STUB_FG=true "$ROOT/bin/reeve-dispatch" one --harness stub 2>&1); RC=$?
 eq  "10 a dispatch on hall succeeds"                        "$RC" 0
+has "10 dispatch still makes the reeve's group workspace"   "$(calls)" "workspace create --cwd $HOME --label Escanor --no-focus |sock=$STUB_SOCK"
+has "10 and says it made it"                                "$OUT" "hall: created workspace wNEW for Escanor on $STUB_SOCK"
 M="$REEVE_HOME/state/one.meta"
 eq  "10 the record says hall"                               "$(grep '^backend=' "$M")" "backend=hall"
 eq  "10 and the session the hand is in"                     "$(grep '^place=' "$M")" "place=default"
@@ -428,6 +434,69 @@ eq  "12 the trap herdr was never called"                    "$(cat "$TRAP" 2>/de
 nas "12 no bogus herdr value reached any hall call"         "$(cat "$LOG")" "BOGUS"
 eq  "12 hall.sh reads no HERDR_ variable"                   "$(grep -nE '\$\{?HERDR_' "$ROOT/backends/hall.sh")" ''
 eq  "12 and never runs herdr or passes --session"           "$(grep -nE '(^|[^_a-z])herdr [a-z]|--session' "$ROOT/backends/hall.sh" | grep -v '^[0-9]*: *#')" ''
+
+echo "--- 13. a repro that strips hall's socket changes no server ---"
+# The ghost workspaces: a hand's ad hoc reeve-name, run from its hall pane with
+# HALL_ENV, HALL_PANE_ID, HALL_SOCKET_PATH and REEVE_HAND stripped and the rest
+# inherited (HERDR_ENV=1, REEVE_BACKEND=hall, HALL_BIN_PATH, HALL_TAB_ID), over
+# a throwaway home. It reached the default session's server and made a
+# workspace under the name. The stub is that default server here.
+GH="$SCRATCH/ghost"
+ghost() { # ghost <sid> [VAR=value...]   that repro's reeve-name, bare
+  local sid=$1; shift
+  rm -rf "$GH"; mkdir -p "$GH/state" "$GH/config"; : > "$LOG"
+  env -u REEVE_HALL_BIN REEVE_HOME="$GH" REEVE_SESSION="$sid" REEVE_BACKEND=hall HALL_BIN_PATH="$FAKE/hall" \
+    HERDR_ENV=1 HERDR_PANE_ID=w5:p1 HERDR_SOCKET_PATH="$SCRATCH/fake-herdr.sock" HALL_TAB_ID=w7:t92 \
+    STUB_WS='w7 w8' STUB_TABS='w7:t92' "$@" "$ROOT/bin/reeve-name" 2>"$SCRATCH/err"
+}
+changed() { grep -E '^(workspace (create|rename|close)|tab (create|rename|close)|pane (close|run|send-keys)|worktree open) ' "$LOG"; }
+out=$(ghost n5)
+eq  "13 the repro still gets its name"                      "$out" Aldric
+eq  "13 no workspace made, renamed or closed, no tab touched" "$(changed)" ''
+eq  "13 and no group recorded in the throwaway home"        "$(ls "$GH/state/sessions/n5/" | grep -c '^group')" 0
+out=$(ghost n5 HALL_ENV=1)
+eq  "13 HALL_ENV alone, no pane or socket: nothing changed" "$(changed)" ''
+out=$(ghost n5 HALL_ENV=1 HALL_PANE_ID=w7:p1 HALL_WORKSPACE_ID=w7)
+eq  "13 nor with its workspace id but no socket"            "$(changed)" ''
+out=$(ghost n5 HALL_ENV=1 HALL_SOCKET_PATH="$STUB_SOCK" HALL_WORKSPACE_ID=w7)
+eq  "13 nor with the socket but no pane of its own"         "$(changed)" ''
+# The full pane env still labels, its own workspace and tab (section 9 too).
+out=$(ghost n5 HALL_ENV=1 HALL_PANE_ID=w7:p1 HALL_SOCKET_PATH="$STUB_SOCK" HALL_WORKSPACE_ID=w7)
+has "13 a real hall pane still relabels its own workspace"  "$(changed)" "workspace rename w7 Aldric |sock=$STUB_SOCK"
+has "13 and its own tab"                                    "$(changed)" "tab rename w7:t92 Aldric |sock=$STUB_SOCK"
+# A real pane whose workspace is another reeve's: label_group never creates,
+# the next dispatch does.
+mkdir -p "$GH/state/sessions/r9"; printf 'Bran\n' > "$GH/state/sessions/r9/name"
+out=$(rm -rf "$GH/state/sessions/n5"; : > "$LOG"
+      env -u REEVE_HALL_BIN REEVE_HOME="$GH" REEVE_SESSION=n6 REEVE_BACKEND=hall HALL_BIN_PATH="$FAKE/hall" \
+        HALL_ENV=1 HALL_PANE_ID=w7:p2 HALL_SOCKET_PATH="$STUB_SOCK" STUB_WS='w7' \
+        "$ROOT/bin/reeve-name" 2>"$SCRATCH/err")
+nas "13 a reeve with no workspace to relabel makes none"    "$(changed)" "workspace create"
+eq  "13 and records no group"                               "$(ls "$GH/state/sessions/n6/" | grep -c '^group')" 0
+
+# The backend's own guard: a call that changes the server needs a socket named
+# by REEVE_HALL_SOCKET or HALL_SOCKET_PATH, never the default session's.
+out=$(h ensure_group Aldric 2>"$SCRATCH/err"); rc=$?
+eq  "13 no socket named: ensure_group makes nothing"        "$rc:$out:$(changed)" "1::"
+has "13 saying why"                                         "$(cat "$SCRATCH/err")" "hall: workspace create refused: it changes the server and no socket is named"
+h kill 'w5|w5:p1' 2>/dev/null; rc=$?
+eq  "13 kill closes nothing on the default session"         "$rc:$(changed)" '1:'
+h relabel 'w7|w7:p9|w7:t9' "Scout of Percy" 2>"$SCRATCH/err"; rc=$?
+eq  "13 nor does relabel rename anything"                   "$rc:$(changed)" '1:'
+has "13 and says how to name a server"                      "$(cat "$SCRATCH/err")" "set REEVE_HALL_SOCKET"
+STUB_PANES='w7:p9' h target_exists 'w7|w7:p9|w7:t9'; rc=$?
+eq  "13 a read still finds the default session"             "$rc" 0
+has "13 on its socket"                                      "$(calls)" "pane get w7:p9 |sock=$STUB_SOCK|"
+out=$(REEVE_HALL_SOCKET=$STUB_SOCK h ensure_group Aldric 2>"$SCRATCH/err")
+eq  "13 with a socket named, the create goes through"       "$out" "wNEW$S"
+has "13 and is said, with its server"                       "$(cat "$SCRATCH/err")" "hall: created workspace wNEW for Aldric on $STUB_SOCK"
+out=$(REEVE_GROUP_NO_CREATE=1 REEVE_HALL_SOCKET=$STUB_SOCK h ensure_group Aldric 2>/dev/null); rc=$?
+eq  "13 no-create mode with nothing to relabel: rc 1"       "$rc:$out" "1:"
+eq  "13 and nothing made"                                   "$(changed)" ''
+out=$(REEVE_GROUP_NO_CREATE=1 HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 STUB_WS='w61' h ensure_group Aldric)
+eq  "13 no-create mode still relabels its own workspace"    "$out" "w61$S"
+out=$(REEVE_GROUP_NO_CREATE=1 REEVE_HALL_SOCKET=$STUB_SOCK STUB_LABEL=Aldric STUB_WS='w7' h ensure_group Aldric "w7$S")
+eq  "13 and reuses a known one"                             "$out" "w7$S"
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

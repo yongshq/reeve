@@ -55,10 +55,15 @@ s=$(reeve_session)
 # is said once and ignored: the name is the answer here.
 #
 # Not from a hand: dispatch marks one with REEVE_HAND, and the workspace it sits
-# in is its reeve's. Not outside a backend's own session either (no
-# HERDR_ENV or HALL_ENV): there is no workspace of its own to label, and making
-# one at every session start left an empty one behind each time. Dispatch makes
-# it then.
+# in is its reeve's. Not outside the resolved backend's own pane either: hall
+# wants HALL_ENV=1 with HALL_PANE_ID and HALL_SOCKET_PATH, herdr HERDR_ENV=1
+# and no HALL_ENV (a hall pane carries HERDR_ENV too). Either variable alone is
+# not a pane: a script that stripped some of hall's, a repro over a throwaway
+# home, reached the live server that way and made workspaces under its names.
+#
+# And it never makes a workspace, only relabels the own or known one
+# (REEVE_GROUP_NO_CREATE): making one at every session start left an empty one
+# behind each time. Dispatch makes it then.
 label_group() {
   local bin b err
   [ -z "${REEVE_HAND:-}" ] || return 0
@@ -67,8 +72,12 @@ label_group() {
   if ! b=$("$bin/reeve-backend" resolve 2>/dev/null); then
     warn "no backend resolved, so no workspace was labelled $1"
   else
-    reeve_group "$bin" "$b" "$1" >/dev/null \
-      || warn "backend '$b' gave $1 no group, so its hands will open on their own"
+    case $b in
+      hall)  [ "${HALL_ENV:-}" = 1 ] && [ -n "${HALL_PANE_ID:-}" ] && [ -n "${HALL_SOCKET_PATH:-}" ] || return 0 ;;
+      herdr) [ "${HERDR_ENV:-}" = 1 ] && [ -z "${HALL_ENV:-}" ] || return 0 ;;
+    esac
+    REEVE_GROUP_NO_CREATE=1 reeve_group "$bin" "$b" "$1" >/dev/null \
+      || warn "backend '$b' had no workspace of this reeve's to label $1, so its next dispatch makes one"
     # The reeve's own tab too, never any other: the backend checks it is
     # this process's tab, on its own server, and not from a hand.
     # A backend without it has no tab to label, which is no news.
