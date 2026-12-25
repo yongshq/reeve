@@ -6,7 +6,8 @@
 # routes the first prompt. Fixture hook inputs, no Claude Code, no backend:
 #   1. a pane's trail inside the window: offered as auto, "hi" routed to
 #      --resume with the message kept, once; a later "hi" never, a later
-#      "resume" by the phrase as before; end to end, --resume takes it
+#      "resume" by the phrase as before; end to end, --resume takes it; a
+#      phrase and a word that is no reeve's name ("resume please") routed
 #   2. `fresh`, any case, trailing . or !: declined, the offer withdrawn, a
 #      later "resume" not routed either; "fresh start" is not fresh
 #   3. past the window, window 0, a directory trail, the directory fallback
@@ -14,9 +15,10 @@
 #   4. a pane's last reeve with no trail: auto; still alive by its heartbeat,
 #      routed with the caveat and --resume refuses, unchanged
 #   5. never auto: a hand, a session already holding a name, a phrase naming
-#      another reeve; the window measured at the start, not the prompt; two
-#      copies of the route on one prompt say it once; a session with no offer
-#      writes nothing
+#      another reeve (a name a record carries or carried); the window measured
+#      at the start, not the prompt; two copies of the route on one prompt say
+#      it once, the second slow included; a session with no offer writes
+#      nothing
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 END="$ROOT/bin/reeve-session-end"
 START="$ROOT/bin/reeve-session-start"
@@ -151,6 +153,16 @@ for p in 'what is open?' 'resume' 'please look at "the build"' 'carry on'; do
   OUT=$(prompt new "$p" | env $H "$ROUTE" 2>&1)
   ck_has "1 first prompt [$p]: routed" "$OUT" 'Reeve auto-resume:'
 done
+# A resume phrase and one word that is no reeve's name names nobody: routed,
+# never read as asking for another reeve.
+i=0
+for p in 'resume please' 'continue now' 'continue, thanks!' 'pick up quickly'; do
+  i=$((i + 1)); pane_trail "home1c$i"
+  hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+  OUT=$(prompt new "$p" | env $H "$ROUTE" 2>&1)
+  ck_has "1 first prompt [$p]: routed" "$OUT" 'reeve Aldric (session old)'
+  ck_has "1 [$p]: ... answered, not dropped" "$OUT" "Then answer the liege's message itself, as reeve Aldric"
+done
 
 echo '--- 2. fresh ---'
 i=0
@@ -266,12 +278,19 @@ printf 'old offered\nauto\n' > "$REEVE_HOME/state/sessions/new/offer"
 OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
 ck_eq '5 ... already the reeve at its first prompt: not routed' "$OUT" ''
 ck_eq '5 ... the auto line taken' "$(offer_of new)" 'old offered'
-# A phrase naming another reeve.
+# A phrase naming another reeve: a name some session record carries.
 pane_trail home5c
+reeve bran Bran "$NOW"
 hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
 OUT=$(prompt new 'continue Bran' | env $H "$ROUTE" 2>&1)
 ck_eq '5 "continue Bran" in Aldric'"'"'s pane: not routed' "$OUT" ''
 ck_eq '5 ... the auto line taken' "$(offer_of new)" 'old offered'
+# A name a record once held, before a rename, is still that reeve's.
+pane_trail home5c1
+reeve hugh Hugh "$NOW"; printf 'Odo\nHugh\n' > "$REEVE_HOME/state/sessions/hugh/names"
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+OUT=$(prompt new 'resume odo' | env $H "$ROUTE" 2>&1)
+ck_eq '5 "resume odo", a name a record held: not routed' "$OUT" ''
 pane_trail home5c2
 hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
 OUT=$(prompt new "let's continue Aldric" | env $H "$ROUTE" 2>&1)
@@ -283,14 +302,48 @@ printf '1\n' > "$REEVE_HOME/config/auto-resume-window"
 ended 600
 OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
 ck_has '5 measured at the start, not the prompt: routed' "$OUT" 'Reeve auto-resume:'
-# Two copies of the route on one prompt (the plugin's and the clone's).
-pane_trail home5e
+# Two copies of the route on one prompt (the plugin's and the clone's), the
+# second held at its first sed, after it read the auto line, until the first
+# has finished and put the offer back: it must not take that offer again.
+REAL_SED=$(command -v sed)
+mkdir -p "$SCRATCH/gate"
+cat > "$SCRATCH/gate/sed" <<GATE
+#!/usr/bin/env bash
+if [ ! -e "$SCRATCH/gate.open" ]; then
+  : > "$SCRATCH/gate.reached"
+  n=0; while [ ! -e "$SCRATCH/gate.open" ] && [ \$n -lt 200 ]; do sleep 0.05; n=\$((n + 1)); done
+fi
+exec "$REAL_SED" "\$@"
+GATE
+chmod +x "$SCRATCH/gate/sed"
+two_copies() { # two_copies <home> <prompt>
+  pane_trail "$1"
+  hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+  rm -f "$SCRATCH/gate.open" "$SCRATCH/gate.reached"
+  local in n=0; in=$(prompt new "$2")
+  printf '%s' "$in" | env PATH="$SCRATCH/gate:$PATH" $H "$ROUTE" > "$SCRATCH/r2" 2>&1 & local slow=$!
+  while [ ! -e "$SCRATCH/gate.reached" ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
+  printf '%s' "$in" | env $H "$ROUTE" > "$SCRATCH/r1" 2>&1
+  : > "$SCRATCH/gate.open"
+  wait "$slow"
+}
+two_copies home5e hi
+ck_eq '5 two copies: the second held after reading auto' "$(ls "$SCRATCH/gate.reached" 2>/dev/null | wc -l | tr -d ' ')" 1
+ck_eq '5 two copies, the second slow: one note' "$(cat "$SCRATCH/r1" "$SCRATCH/r2" | grep -c 'Reeve auto-resume:')" 1
+ck_eq '5 ... the first said it' "$(grep -c 'Reeve auto-resume:' "$SCRATCH/r1")" 1
+ck_eq '5 ... the offer kept, the auto line gone' "$(offer_of new)" 'old offered'
+ck_eq '5 ... no leftovers' "$(ls "$REEVE_HOME/state/sessions/new" | grep -c 'offer\.')" 0
+two_copies home5e2 fresh
+ck_eq '5 two copies on fresh, the second slow: one decline' "$(cat "$SCRATCH/r1" "$SCRATCH/r2" | grep -c 'Reeve auto-resume declined')" 1
+ck_eq '5 ... declined' "$(offer_of new)" 'old declined'
+ck_eq '5 ... no leftovers' "$(ls "$REEVE_HOME/state/sessions/new" | grep -c 'offer\.')" 0
+# And both at once, as they really start.
+pane_trail home5e3
 hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
 in=$(prompt new hi)
 ( printf '%s' "$in" | env $H "$ROUTE" > "$SCRATCH/r1" 2>&1 ) & ( printf '%s' "$in" | env $H "$ROUTE" > "$SCRATCH/r2" 2>&1 ) & wait
-ck_eq '5 two copies: one note' "$(cat "$SCRATCH/r1" "$SCRATCH/r2" | grep -c 'Reeve auto-resume:')" 1
+ck_eq '5 two copies at once: one note' "$(cat "$SCRATCH/r1" "$SCRATCH/r2" | grep -c 'Reeve auto-resume:')" 1
 ck_eq '5 ... the offer kept, the auto line gone' "$(offer_of new)" 'old offered'
-ck_eq '5 ... no leftovers' "$(ls "$REEVE_HOME/state/sessions/new" | grep -c 'offer\.')" 0
 # A session with no offer, a prompt that is no phrase: nothing written.
 pane_trail home5f
 before=$(find "$REEVE_HOME" | sort)

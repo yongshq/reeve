@@ -23,8 +23,10 @@
 #    bin/reeve-session-start), the first prompt resumes it whatever it says,
 #    routed exactly as a phrase is, and the note says to answer that message
 #    itself once --resume has run, never to drop it. A resume phrase naming
-#    another reeve is not routed. `fresh` (alone, any case, trailing . or !)
-#    turns it down: the offer becomes `declined`, never routable again, and
+#    another reeve (a name some session record carries) is not routed; one
+#    followed by any other word ("resume please") is. `fresh` (alone, any
+#    case, trailing . or !) turns it down: the offer becomes `declined`, never
+#    routable again, and
 #    the note says this session is not the reeve. Only the first prompt: it
 #    takes the `auto` line whatever happens, so a later prompt is routed only
 #    by a phrase, under 2.
@@ -127,6 +129,13 @@ if [ "$auto" = yes ]; then
   # nothing. The first line goes back, or `declined` for `fresh`.
   taken="$d/offer.taken.$$"
   mv "$d/offer" "$taken" 2>/dev/null || exit 0
+  # A slow second copy can win the rename after the first put the offer back,
+  # its auto line already gone: that offer is not this copy's to take.
+  if [ "$(sed -n 2p "$taken" 2>/dev/null)" != auto ]; then
+    mv -f "$taken" "$d/offer" 2>/dev/null \
+      || hook_log resume-route "$sid" "could not put back an offer already taken"
+    exit 0
+  fi
   first=$(head -n 1 "$taken" 2>/dev/null)
   old=${first%% *}
   f=$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/[.!]*$//')
@@ -142,7 +151,8 @@ if [ "$auto" = yes ]; then
   fi
   # Already the reeve: nothing to resume.
   [ -z "$(session_name "$sid")" ] || exit 0
-  # "continue Bran" in Aldric's pane asks for Bran, not Aldric.
+  # "continue Bran" in Aldric's pane asks for Bran, not Aldric; "resume please"
+  # names nobody (below, once the offered name is known).
   phrase || said=''
 else
   phrase || exit 0
@@ -153,9 +163,17 @@ cwd=$(hook_field "$input" cwd); [ -n "$cwd" ] || cwd=$PWD
 r=$(REEVE_SESSION=$sid "$BIN/reeve-session-start" --check "$cwd") || exit 0
 old=${r%% *} rest=${r#* }; name=${rest%% *} kind=${rest#* }
 [ -n "$old" ] && [ "$old" != "$sid" ] && valid_reeve_name "$name" || exit 0
-# "continue Aldric" asks for Aldric, and only Aldric.
+# "continue Aldric" asks for Aldric, and only Aldric. Under auto, the word
+# after the phrase names another reeve only when some session record carries
+# it as a name; any other word ("resume please", "continue now") names nobody,
+# and the message resumes the offered reeve like any other.
 if [ -n "$said" ] && [ "$said" != "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" ]; then
-  exit 0
+  [ "$auto" = yes ] && valid_reeve_name "$said" || exit 0
+  for rec in "$REEVE_HOME_D"/state/sessions/*; do
+    [ -d "$rec" ] || continue
+    session_names "$(basename "$rec")" | tr '[:upper:]' '[:lower:]' | grep -qxF -- "$said" && exit 0
+  done
+  said=''
 fi
 caveat=''
 case $kind in

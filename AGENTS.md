@@ -501,8 +501,8 @@ came straight after it, inside `config/resume-window`; on the liege's resume, wh
 or `continue` (or `let's continue <Name>`) is routed to only in the session that got that offer,
 `reeve-session-start --resume` does the same, open items included. In the same pane, inside
 `config/auto-resume-window` (15 minutes, `0` off) of the reeve's end, the offer is automatic: the
-liege's first message there, whatever it says, resumes the reeve and is then answered as normal, and
-`fresh` as that first message turns it down. A pane reeve still alive by its
+liege's first message there, whatever it says, resumes the reeve and is then answered as normal,
+save `fresh`, which turns it down, and a resume naming another reeve. A pane reeve still alive by its
 heartbeat is offered too, as its crash restart, the offer saying it goes through only once that
 session is gone: until then `--resume` refuses. Left untaken past that window by its statusline
 heartbeat (the gauge's `seen`; without the gauge, never), such a session was not the restart, and

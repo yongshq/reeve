@@ -202,12 +202,15 @@ Auto-resume shortens that for a restart in the same pane. When the trail is the 
 with none, the pane's last reeve's record), never the directory fallback, and the reeve ended inside
 `config/auto-resume-window` (seconds, default 900, `0` off), measured when the new session starts,
 the offer reads `<Name> was here: your first message resumes it. Say fresh to start plain.` and
-records `auto` as the offer's second line. The route then sends the first prompt, whatever it says,
-to `reeve-session-start --resume` under the same `--check` guards, its note telling the session to
-answer that message itself once resumed rather than drop it; a resume phrase naming another reeve is
-not routed. `fresh` (alone, any case, trailing `.` or `!`) turns it down: the offer becomes
-`declined`, so neither a later `resume` in that session nor the next session in the pane is routed
-to that reeve. Only the first prompt is ever auto-routed, whatever came of it: later ones route by a
+records `auto` as the offer's second line. The route then sends the first prompt, any message but
+`fresh` or one naming another reeve, to `reeve-session-start --resume` under the same `--check`
+guards, its note telling the session to answer that message itself once resumed rather than drop
+it. A resume phrase names another reeve only when its one word after the phrase is a name some
+session record carries and not the offered reeve's (`continue Bran` in Aldric's pane): that one is
+not routed. Any other word (`resume please`, `continue now`) names nobody, and the message is
+routed. `fresh` (alone, any case, trailing `.` or `!`) turns it down: the offer becomes `declined`,
+so neither a later `resume` in that session nor the next session in the pane is routed to that
+reeve. Only the first prompt is ever auto-routed, whatever came of it: later ones route by a
 resume phrase alone, as above. A pane reeve still alive by its heartbeat is routed the same way, and
 `--resume` refuses it until that session is gone, unchanged. A hand and a session already holding a
 name are never offered it.
