@@ -22,7 +22,11 @@
 #   6. the second review: the second copy never moves the offer (the opposite
 #      race); the names read once, not per record; the start context says to
 #      act only on the note; the offered reeve's former name is its own; the
-#      say-resume offer reads "resume please" as the auto path does
+#      say-resume offer keeps its own rule: the bare phrase or the offered
+#      reeve's name, never "resume please" or "resume later"
+#   7. the third review: a pool name is a name, auto or not, with no record of
+#      it ("continue Odo"); a token a killed copy left is reclaimed once older
+#      than the hook's timeout, by one copy only, a fresh one never
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 END="$ROOT/bin/reeve-session-end"
 START="$ROOT/bin/reeve-session-start"
@@ -451,20 +455,101 @@ hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 
 OUT=$(prompt new 'continue Edwin' | env $H "$ROUTE" 2>&1)
 ck_has '6d "continue Edwin", say-resume: routed' "$OUT" 'Reeve resume: the liege'"'"'s "resume" here means reeve Aldric'
 
-# 6e. The say-resume offer reads a phrase as the auto path does: a word no
-# record carries names nobody, one another record carries is that reeve's.
+# 6e. The say-resume offer, past the window, keeps its own rule: the bare
+# phrase, or the offered reeve's own name. A word after it that is not that
+# name is not routed, whether or not it names anyone: "resume later" is no
+# resume now.
 pane_trail home6e
 reeve bran Bran "$NOW"
 printf '0\n' > "$REEVE_HOME/config/auto-resume-window"
 hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
-for p in 'resume please' 'continue now' 'Continue, thanks!'; do
+for p in 'resume please' 'continue now' 'Continue, thanks!' 'resume later' 'continue tomorrow' \
+    'pick up milk' 'carry on regardless' 'resume x1' 'continue Bran' 'continue Odo' 'hi'; do
+  OUT=$(prompt new "$p" | env $H "$ROUTE" 2>&1)
+  ck_eq "6e say-resume [$p]: not routed" "$OUT" ''
+done
+for p in resume 'continue Aldric' "Let's continue, aldric!"; do
   OUT=$(prompt new "$p" | env $H "$ROUTE" 2>&1)
   ck_has "6e say-resume [$p]: routed" "$OUT" 'Reeve resume: the liege'"'"'s "resume" here means reeve Aldric'
 done
-OUT=$(prompt new 'continue Bran' | env $H "$ROUTE" 2>&1)
-ck_eq '6e say-resume [continue Bran], a Bran record: not routed' "$OUT" ''
-OUT=$(prompt new 'hi' | env $H "$ROUTE" 2>&1)
-ck_eq '6e say-resume [hi]: not routed' "$OUT" ''
+
+echo '--- 7. the third review ---'
+# 7a. A pool name is a name, with no record of it: "continue Odo" asks for
+# Odo, never the offered reeve. The auto line is still taken.
+for w in Odo Bran; do
+  pane_trail "home7a$w"
+  hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+  OUT=$(prompt new "continue $w" | env $H "$ROUTE" 2>&1)
+  ck_eq "7a auto [continue $w], a pool name with no record: not routed" "$OUT" ''
+  ck_eq '7a ... the auto line taken' "$(offer_of new)" 'old offered'
+done
+# The pool is config/reeve-names when the liege set one.
+pane_trail home7a2
+printf 'Aldric\nZed\n' > "$REEVE_HOME/config/reeve-names"
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+OUT=$(prompt new 'continue Zed' | env $H "$ROUTE" 2>&1)
+ck_eq '7a auto [continue Zed], in config/reeve-names: not routed' "$OUT" ''
+# A word in no pool and no record still names nobody.
+pane_trail home7a3
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+OUT=$(prompt new 'resume please' | env $H "$ROUTE" 2>&1)
+ck_has '7a auto [resume please]: routed' "$OUT" 'Reeve auto-resume:'
+
+# 7b. A copy killed between taking the token and putting the offer back
+# leaves the token, the offer still auto. Once the token is older than the
+# hook's timeout, the next prompt reclaims it; a fresh one is a live copy's.
+backdate() { python3 -c 'import os, sys, time; t = time.time() - 300; os.utime(sys.argv[1], (t, t))' "$1"; }
+pane_trail home7b
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+mkdir "$REEVE_HOME/state/sessions/new/offer.auto-taken"
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_eq '7b a fresh token: a live copy holds it, not routed' "$OUT" ''
+ck_eq '7b ... the offer left auto' "$(offer_of new)" "$(printf 'old offered\nauto')"
+backdate "$REEVE_HOME/state/sessions/new/offer.auto-taken"
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_has '7b a stale token: reclaimed, "hi" routed' "$OUT" 'Reeve auto-resume:'
+ck_eq '7b ... the auto line gone' "$(offer_of new)" 'old offered'
+ck_eq '7b ... no leftovers' "$(ls "$REEVE_HOME/state/sessions/new" | grep -c 'offer\.')" 0
+OUT=$(prompt new resume | env $H "$ROUTE" 2>&1)
+ck_has '7b ... a later "resume": routed by the phrase' "$OUT" 'Reeve resume: the liege'
+# Both copies find the stale token. B is held before its rename; A reclaims
+# it, makes a fresh token and is held at its offer check; B's rename then
+# takes A's fresh token: B must put it back and leave. One note.
+mkdir -p "$SCRATCH/g7"
+for c in sed mv; do
+  real=$(command -v "$c")
+  cat > "$SCRATCH/g7/$c" <<GATE
+#!/usr/bin/env bash
+g=''
+case "\${GATE_TAG:-}:$c:\$*" in
+  B:mv:*offer.auto-taken*) g=B1 ;;
+  A:sed:'-n 2p '*)         g=A1 ;;
+esac
+if [ -n "\$g" ] && [ ! -e "$SCRATCH/g7.open.\$g" ]; then
+  : > "$SCRATCH/g7.reached.\$g"
+  n=0; while [ ! -e "$SCRATCH/g7.open.\$g" ] && [ \$n -lt 200 ]; do sleep 0.05; n=\$((n + 1)); done
+fi
+exec "$real" "\$@"
+GATE
+  chmod +x "$SCRATCH/g7/$c"
+done
+await7() { local n=0; while [ ! -e "$SCRATCH/g7.reached.$1" ] && kill -0 "$2" 2>/dev/null && [ $n -lt 200 ]; do sleep 0.05; n=$((n + 1)); done; }
+pane_trail home7b2
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+mkdir "$REEVE_HOME/state/sessions/new/offer.auto-taken"
+backdate "$REEVE_HOME/state/sessions/new/offer.auto-taken"
+in=$(prompt new hi)
+printf '%s' "$in" | env PATH="$SCRATCH/g7:$PATH" GATE_TAG=B $H "$ROUTE" > "$SCRATCH/rB" 2>&1 & pb=$!
+await7 B1 "$pb"
+printf '%s' "$in" | env PATH="$SCRATCH/g7:$PATH" GATE_TAG=A $H "$ROUTE" > "$SCRATCH/rA" 2>&1 & pa=$!
+await7 A1 "$pa"
+: > "$SCRATCH/g7.open.B1"; wait "$pb"
+: > "$SCRATCH/g7.open.A1"; wait "$pa"
+ck_eq '7b two copies, both find it stale: B and A held' "$(ls "$SCRATCH"/g7.reached.B1 "$SCRATCH"/g7.reached.A1 2>/dev/null | wc -l | tr -d ' ')" 2
+ck_eq '7b ... one note' "$(cat "$SCRATCH/rA" "$SCRATCH/rB" | grep -c 'Reeve auto-resume:')" 1
+ck_eq '7b ... A said it' "$(grep -c 'Reeve auto-resume:' "$SCRATCH/rA")" 1
+ck_eq '7b ... the auto line gone' "$(offer_of new)" 'old offered'
+ck_eq '7b ... no leftovers' "$(ls "$REEVE_HOME/state/sessions/new" | grep -c 'offer\.')" 0
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

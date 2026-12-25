@@ -10,9 +10,9 @@
 #   3. no trail at all (killed, crashed): the pane's last reeve is offered, and
 #      --resume carries it on, once
 #   4. bin/reeve-resume-route: a bare "resume", "continue" or "let's continue
-#      <Name>", or one word no other record carries ("resume please"), points
-#      at --resume, anything else, a hand, a stranger pane, a never-reeve
-#      home: nothing, writing nothing
+#      <Name>" points at --resume, anything else ("resume please", "continue
+#      <another name>" with no record of it), a hand, a stranger pane, a
+#      never-reeve home: nothing, writing nothing
 #   5. its registrations
 #   6. the review's probes: a bare "resume" routes only in the session whose
 #      own start offered a reeve, and never past what --resume would take:
@@ -224,20 +224,12 @@ for p in continue "let's continue Bran" 'Continue, bran!' 'resume Bran' 'carry o
   OUT=$(prompt new1 "$p" | env $H "$ROUTE" 2>&1)
   ck_has "4 [$p]: routed" "$OUT" 'reeve Bran (session gone-reeve), the last reeve in this pane'
 done
-for p in 'resume the build' 'resume?' 'please resume' 'hi' "let's continue the build" 'continue?'; do
+# "continue Aldric" in Bran's pane, no Aldric record: asks for Aldric, not Bran.
+for p in 'resume the build' 'resume?' 'please resume' 'hi' 'continue Aldric' "let's continue the build" 'continue?' \
+    'resume please' 'continue now' 'resume later'; do
   OUT=$(prompt new1 "$p" | env $H "$ROUTE" 2>&1)
   ck_eq "4 [$p]: nothing" "$OUT" ''
 done
-# One word no record carries as a name names nobody: routed. One another
-# record carries asks for that reeve: nothing.
-for p in 'continue Aldric' 'resume please' 'continue now'; do
-  OUT=$(prompt new1 "$p" | env $H "$ROUTE" 2>&1)
-  ck_has "4 [$p], no record carries it: routed" "$OUT" 'reeve Bran (session gone-reeve), the last reeve in this pane'
-done
-reeve other-reeve Aldric $((NOW - 7200))
-OUT=$(prompt new1 'continue Aldric' | env $H "$ROUTE" 2>&1)
-ck_eq '4 [continue Aldric], a record carries it: nothing' "$OUT" ''
-rm -rf "$REEVE_HOME/state/sessions/other-reeve"
 OUT=$(prompt new1 resume | REEVE_HAND=1 env $H "$ROUTE" 2>&1)
 ck_eq '4 a hand: nothing' "$OUT" ''
 OUT=$(REEVE_SESSION=new1 REEVE_HAND=1 env $H "$START" --check "$SCRATCH/work" 2>&1); RC=$?

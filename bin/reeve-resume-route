@@ -16,20 +16,20 @@
 #    session whose own start offered it a reeve (`<Name> was here, say resume
 #    to pick up`), say so to the session before it picks some generic handoff
 #    or resume skill, and name the one command that carries the reeve on. One
-#    word after the phrase: a name the offered reeve's record held routes; a
-#    name some other session record carries is another reeve's, not routed;
-#    any other word ("resume please", "continue now") names nobody, routed.
+#    word after the phrase, a name the offered reeve's record held, routes;
+#    any other word ("resume later", "continue Bran") is not routed.
 #
 # 3. An auto-resume. When this session's start recorded its offer as `auto`
 #    (the same pane, inside config/auto-resume-window of the reeve's end, see
 #    bin/reeve-session-start), the first prompt resumes it whatever it says,
-#    routed exactly as a phrase is, and the note says to answer that message
-#    itself once --resume has run, never to drop it. A resume phrase naming
-#    another reeve, as under 2, is not routed. `fresh` (alone, any case,
-#    trailing . or !) turns it down: the offer becomes `declined`, never
-#    routable again, and the note says this session is not the reeve. Only
-#    the first prompt: it takes the `auto` line whatever happens, so a later
-#    prompt is routed only by a phrase, under 2.
+#    routed as a phrase is, and the note says to answer that message itself
+#    once --resume has run, never to drop it. A resume phrase whose one word
+#    is another reeve's name (a pool name, or one some other session record
+#    carries) is not routed; any other word ("resume please") names nobody,
+#    routed. `fresh` (alone, any case, trailing . or !) turns it down: the
+#    offer becomes `declined`, never routable again, and the note says this
+#    session is not the reeve. Only the first prompt: it takes the `auto` line
+#    whatever happens, so a later prompt is routed only by a phrase, under 2.
 #
 # Usage, from hooks/hooks.json (the plugin) and .claude/settings.json (a session
 # started inside the clone), never by hand:
@@ -130,8 +130,26 @@ if [ "$auto" = yes ]; then
   # always finds it. The winner rewrites the offer without its auto line, or
   # as `declined` for `fresh`, then drops the token. A copy that makes the
   # token after that finds no auto line and leaves it all alone.
+  #
+  # A token older than the hook's timeout (10s) is one a copy killed before it
+  # put the offer back left behind: reclaimed, or the auto line, still there,
+  # would turn away every prompt of this session, a resume phrase included.
+  # Moved aside by one rename, which only one copy can make of that token; a
+  # copy whose rename took a fresh token instead (the other copy's, made in
+  # between) puts it back and leaves.
   tok="$d/offer.auto-taken"
-  mkdir "$tok" 2>/dev/null || exit 0
+  if ! mkdir "$tok" 2>/dev/null; then
+    [ -n "$(find "$tok" -maxdepth 0 -mmin +1 2>/dev/null)" ] || exit 0
+    gone="$tok.gone.$$"
+    mv "$tok" "$gone" 2>/dev/null || exit 0
+    if [ -z "$(find "$gone" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+      [ -e "$tok" ] || mv "$gone" "$tok" 2>/dev/null
+      rmdir "$gone" 2>/dev/null
+      exit 0
+    fi
+    rmdir "$gone" 2>/dev/null
+    mkdir "$tok" 2>/dev/null || exit 0
+  fi
   if [ "$(sed -n 2p "$d/offer" 2>/dev/null)" != auto ]; then
     rmdir "$tok" 2>/dev/null
     exit 0
@@ -164,15 +182,18 @@ r=$(REEVE_SESSION=$sid "$BIN/reeve-session-start" --check "$cwd") || exit 0
 old=${r%% *} rest=${r#* }; name=${rest%% *} kind=${rest#* }
 [ -n "$old" ] && [ "$old" != "$sid" ] && valid_reeve_name "$name" || exit 0
 # "continue Aldric" asks for Aldric, and only Aldric, by any name its record
-# held ("continue Edwin", Aldric once Edwin). Any other word names another
-# reeve only when some session record carries it as a name; any word else
-# ("resume please", "continue now") names nobody, and the message resumes the
-# offered reeve like a bare phrase. One read of every record's names, never a
-# process per record: this runs inside the hook's timeout.
+# held ("continue Edwin", Aldric once Edwin). Past the window, the say-resume
+# offer routes only that, or the bare phrase. The auto-resume reads any other
+# word too: one that is a name, of the pool or carried by some session record,
+# asks for another reeve and is not routed; any word else ("resume please",
+# "continue now") names nobody, and the message resumes the offered reeve like
+# a bare phrase. One read of every record's names, never a process per record:
+# this runs inside the hook's timeout.
 if [ -n "$said" ]; then
   own=$( { printf '%s\n' "$name"; session_names "$old"; } | tr '[:upper:]' '[:lower:]')
   if ! lines_has "$said" "$own"; then
-    all=$(cat "$REEVE_HOME_D"/state/sessions/*/name "$REEVE_HOME_D"/state/sessions/*/names 2>/dev/null \
+    [ "$auto" = yes ] || exit 0
+    all=$( { reeve_name_pool; cat "$REEVE_HOME_D"/state/sessions/*/name "$REEVE_HOME_D"/state/sessions/*/names 2>/dev/null; } \
       | tr -d ' \t' | tr '[:upper:]' '[:lower:]')
     valid_reeve_name "$said" && lines_has "$said" "$all" && exit 0
   fi

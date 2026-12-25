@@ -184,10 +184,9 @@ once: the whole context, or the carry's result once it has landed.
 After an exit, the session that comes
 straight after a reeve there is offered it (`<Name> was here, say resume to pick up`), and a bare
 `resume` or `continue` in that session is routed to `reeve-session-start --resume`, as is one
-followed by a single word that names no other reeve: the offered reeve's name, or any name its
-record held (`let's continue <Name>`), or a word no session record carries as a name (`resume
-please`, `continue now`). A word some other record carries (`continue Bran` in Aldric's pane) asks
-for that reeve, and is not routed. A reeve killed or crashed
+followed by the offered reeve's name, or any name its record held (`let's continue <Name>`). Any
+other word after it is not routed: `continue Bran` in Aldric's pane asks for Bran, and `resume
+later` is no resume now. A reeve killed or crashed
 leaves no trail, so its pane's record stands in for one. Inside `config/session-stale` of its last
 heartbeat, a session reopened in that pane cannot tell the reeve's crash restart from a claude
 nested inside the live reeve. The crash restart is favoured: it is offered and routed, the offer
@@ -208,12 +207,17 @@ the offer reads `<Name> was here: your first message resumes it. Say fresh to st
 records `auto` as the offer's second line. The route then sends the first prompt, any message but
 `fresh` or one naming another reeve, to `reeve-session-start --resume` under the same `--check`
 guards, its note telling the session to answer that message itself once resumed rather than drop
-it. A resume phrase naming another reeve, as above, is not routed; any other is. The session's
+it. A resume phrase whose one word is another reeve's name, a name of the pool (`config/reeve-names`,
+else the built-in one) or one some session record carries, is not routed, even with no record of
+it (`continue Odo`); one whose word names nobody (`resume please`, `continue now`) is. The session's
 start context says to act only on that note: a first message that comes without one (another
 reeve named, or a hook that never answered) leaves the session plain. `fresh` (alone, any case, trailing `.` or `!`) turns it down: the offer becomes `declined`,
 so neither a later `resume` in that session nor the next session in the pane is routed to that
 reeve. Only the first prompt is ever auto-routed, whatever came of it: later ones route by a
-resume phrase alone, as above. A pane reeve still alive by its heartbeat is routed the same way, and
+resume phrase alone, as above. The first copy of the hook to see the prompt takes the auto line
+under a one-shot token (`offer.auto-taken`); a token older than the hook's timeout, left by a copy
+killed before it put the offer back, is reclaimed by the next prompt, so the session is not locked
+out of its resume. A pane reeve still alive by its heartbeat is routed the same way, and
 `--resume` refuses it until that session is gone, unchanged. A hand and a session already holding a
 name are never offered it.
 
