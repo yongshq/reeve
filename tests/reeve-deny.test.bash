@@ -239,7 +239,10 @@ case "$1 $2" in
 esac
 HERDR
   chmod +x "$FAKE/herdr"
-  hd() { : > "$STUB_LOG"; ( PATH="$FAKE:$PATH" REEVE_HERDR_SESSION=stub REEVE_IDENT_TRIES=1; \
+  # Inside a herdr pane, as a reeve runs: its socket named. Section 7b is the
+  # repro that strips it.
+  hd() { : > "$STUB_LOG"; ( PATH="$FAKE:$PATH" REEVE_HERDR_SESSION=stub REEVE_IDENT_TRIES=1 \
+         HERDR_SOCKET_PATH=/fake/herdr.sock; \
          . "$ROOT/backends/herdr.sh"; reeve_backend_herdr_dismiss_dialog "$@" ) 2>/dev/null; }
   copy="$SCRATCH/copy"; mkdir -p "$copy"; copy=$(cd -P "$copy" && pwd -P)
   sum=$(printf '%s' "$copy" | cksum | cut -d' ' -f1)
@@ -263,7 +266,8 @@ HERDR
   ck_has "7 so"                                            "$(cat "$STUB_LOG")" "pane send-keys w7:p9 esc"
   ck_eq  "7 the screen is read again, after the identity, just before the key" \
          "$(cut -d' ' -f1,2 "$STUB_LOG" | tr '\n' ,)" "pane get,agent explain,pane send-keys,"
-  : > "$STUB_LOG"; ( PATH="$FAKE:$PATH" REEVE_IDENT_TRIES=1; unset REEVE_HERDR_SESSION; \
+  : > "$STUB_LOG"; ( PATH="$FAKE:$PATH" REEVE_IDENT_TRIES=1 HERDR_SOCKET_PATH=/fake/herdr.sock; \
+    unset REEVE_HERDR_SESSION; \
     . "$ROOT/backends/herdr.sh"; reeve_backend_herdr_dismiss_dialog 'w7|w7:p9|w7:t9' ) 2>/dev/null; rc=$?
   ck_eq  "7 with no session set, the deny still goes"      "$rc" 0
   ck_eq  "7 the session is resolved once, up front, so nothing spawns between the read and the key" \
@@ -272,6 +276,21 @@ HERDR
   ck_eq  "7 a pane that is someone else's now is refused"  "$rc" 1
   ck_not "7 and gets no key"                               "$(cat "$STUB_LOG")" "send-keys"
   ck_not "7 nor is its screen read"                        "$(cat "$STUB_LOG")" "agent explain"
+  # 7b. A repro run in a herdr pane with its socket stripped, HERDR_ENV kept:
+  # the default session is the liege's live one, so the key is never sent
+  # there, and nothing is asked of it first either.
+  : > "$STUB_LOG"
+  err=$( ( PATH="$FAKE:$PATH" REEVE_IDENT_TRIES=1 HERDR_ENV=1 HERDR_PANE_ID=w7:p1 HERDR_TAB_ID=w7:t1; \
+           unset REEVE_HERDR_SESSION REEVE_HERDR_SOCKET HERDR_SOCKET_PATH; \
+           . "$ROOT/backends/herdr.sh"; reeve_backend_herdr_dismiss_dialog 'w7|w7:p9|w7:t9' ) 2>&1 >/dev/null ); rc=$?
+  ck_eq  "7b no socket named: the deny refuses"            "$rc" 1
+  ck_has "7b saying why"                                   "$err" "herdr: pane send-keys refused: it changes the server and no socket is named, so it is not sent to the default session. set REEVE_HERDR_SOCKET, or run inside a herdr pane"
+  ck_eq  "7b and herdr is never run"                       "$(cat "$STUB_LOG")" ""
+  : > "$STUB_LOG"; ( PATH="$FAKE:$PATH" REEVE_IDENT_TRIES=1 REEVE_HERDR_SOCKET=/fake/herdr.sock; \
+    unset REEVE_HERDR_SESSION HERDR_SOCKET_PATH; \
+    . "$ROOT/backends/herdr.sh"; reeve_backend_herdr_dismiss_dialog 'w7|w7:p9|w7:t9' ) 2>/dev/null; rc=$?
+  ck_eq  "7b REEVE_HERDR_SOCKET names one: the deny goes"  "$rc" 0
+  ck_has "7b with its key"                                 "$(cat "$STUB_LOG")" "pane send-keys w7:p9 esc"
 fi
 
 echo

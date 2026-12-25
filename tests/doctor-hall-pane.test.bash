@@ -117,7 +117,7 @@ eq  "3 HALL_ENV alone: no herdr call"                         "$(cat "$HERDR_LOG
 eq  "3 the rest of the doctor is the same in both"            "$(diff <(printf '%s\n' "$plain") <(printf '%s\n' "$gated") | grep '^[<>]' | sed 's/^[<>] //' | sort)" \
 "  default     hall
   default     herdr
-  herdr    available   herdr 0.9.0 (session default)
+  herdr    available   herdr 0.9.0 (session default); no socket named, so dispatch, kill, relabel and deny will refuse: set REEVE_HERDR_SOCKET, or run inside a herdr pane
   herdr    not probed from a hall pane. run reeve-backend list in a herdr pane or a plain terminal to check it
   herdr   not probed (hall pane)
   herdr   ok    0.9.0"

@@ -84,6 +84,11 @@ case "$1 $2" in
     printf '{"result":{"process_info":{"foreground_processes":[{"name":"%s"}]}}}\n' "${STUB_FG:-zsh}" ;;
   'workspace rename'|'workspace close'|'tab rename'|'pane close'|'pane run'|'pane send-keys')
     printf '{"result":{"type":"ok"}}\n' ;;
+  'worktree open')
+    [ -n "${STUB_WORKTREE_OK:-}" ] || exit 1
+    printf '{"result":{"workspace":{"workspace_id":"wWT"},"root_pane":{"pane_id":"wWT:p1"}}}\n' ;;
+  'agent explain') printf '{"state":"blocked"}\n' ;;
+  'status server') [ -n "${STUB_STATUS_OK:-}" ] || exit 1; printf '{"result":{}}\n' ;;
   *) exit 1 ;;
 esac
 HERDR
@@ -91,6 +96,9 @@ chmod +x "$FAKE/herdr"
 export PATH="$FAKE:$PATH"
 export REEVE_HERDR_SESSION=stub
 export STUB_SOCK="$SCRATCH/herdr.sock"
+# Named, as a reeve that means this server names it: herdr.sh refuses a call
+# that changes a server whose socket nobody named (section 14 strips it).
+export REEVE_HERDR_SOCKET="$STUB_SOCK"
 
 # h <fn> <args...>   one herdr backend function, in a subshell, its argv log fresh
 h() { : > "$LOG"; ( . "$ROOT/backends/herdr.sh"; "reeve_backend_herdr_$@" ); }
@@ -481,6 +489,98 @@ env HERDR_ENV=1 HERDR_SOCKET_PATH="$STUB_SOCK" HERDR_TAB_ID=w61:t2 REEVE_HAND=on
   REEVE_SESSION=tabber "$ROOT/bin/reeve-name" >/dev/null 2>&1
 eq  "13 a hand running reeve-name renames no tab"     "$(grep -c '^tab rename' "$LOG")" 0
 unset STUB_TABS
+
+echo "--- 14. a repro that strips herdr's socket changes no server ---"
+# backend-hall's section 13, for herdr: a script run from a herdr pane with
+# HERDR_SOCKET_PATH stripped and HERDR_ENV kept, over a throwaway home, must
+# reach no server with a call that changes it. The stub's one session is the
+# default, as the liege's live one would be.
+changed() { grep -E '^(workspace (create|rename|close)|tab (create|rename|close)|pane (close|run|send-keys)|worktree open) ' "$LOG"; }
+# nosock <fn> <args...>   h, with no socket named
+nosock() { ( unset REEVE_HERDR_SOCKET HERDR_SOCKET_PATH; h "$@" ); }
+export STUB_WS='w7 w8' STUB_TABS='w7:t9 w7:t92' STUB_PANES='w7:p9'
+GH="$SCRATCH/ghost"
+ghost() { # ghost <sid> [VAR=value...]   that repro's reeve-name, bare
+  local sid=$1; shift
+  rm -rf "$GH"; mkdir -p "$GH/state" "$GH/config"; : > "$LOG"
+  env -u REEVE_HERDR_SOCKET -u HERDR_SOCKET_PATH -u REEVE_HERDR_SESSION REEVE_HOME="$GH" REEVE_SESSION="$sid" \
+    REEVE_BACKEND=herdr HERDR_ENV=1 HERDR_PANE_ID=w7:p1 HERDR_TAB_ID=w7:t92 HERDR_WORKSPACE_ID=w7 \
+    "$@" "$ROOT/bin/reeve-name" 2>"$SCRATCH/err"
+}
+out=$(ghost n5)
+eq  "14 the repro still gets its name"                      "$out" Aldric
+eq  "14 no workspace made, renamed or closed, no tab touched" "$(changed)" ''
+eq  "14 and no group recorded in the throwaway home"        "$(ls "$GH/state/sessions/n5/" | grep -c '^group')" 0
+
+out=$(nosock ensure_group Aldric 2>"$SCRATCH/err"); rc=$?
+eq  "14 no socket named: ensure_group makes nothing"        "$rc:$out:$(changed)" "1::"
+has "14 saying why"                                         "$(cat "$SCRATCH/err")" "herdr: workspace create refused: it changes the server and no socket is named, so it is not sent to the default session. set REEVE_HERDR_SOCKET, or run inside a herdr pane"
+out=$(REEVE_GROUP_NAMES=Old STUB_LABEL=Old nosock ensure_group Aldric "w7$S" 2>"$SCRATCH/err")
+eq  "14 nor renames a known one that showed an old name"    "$(changed)" ""
+has "14 which it says"                                      "$(cat "$SCRATCH/err")" "herdr: workspace rename refused"
+nosock kill 'w5|w5:p1' 2>"$SCRATCH/err"; rc=$?
+eq  "14 kill closes nothing on the default session"         "$rc:$(changed)" '1:'
+has "14 and says why, for teardown to repeat"               "$(cat "$SCRATCH/err")" "herdr: workspace close refused: it changes the server and no socket is named"
+nas "14 asking nothing of it first"                         "$(calls)" "pane get"
+nosock kill 'w7|w7:p9|w7:t9' 2>"$SCRATCH/err"; rc=$?
+eq  "14 nor a nested hand's tab"                            "$rc:$(changed)" '1:'
+has "14 saying so for the tab"                              "$(cat "$SCRATCH/err")" "herdr: tab close refused"
+( unset REEVE_HERDR_SOCKET HERDR_SOCKET_PATH; : > "$LOG"; . "$ROOT/backends/herdr.sh"; reeve_backend_herdr_kill '|w7:p9' ) 2>"$SCRATCH/err"; rc=$?
+eq  "14 nor a lone pane"                                    "$rc:$(changed)" '1:'
+has "14 saying so for the pane"                             "$(cat "$SCRATCH/err")" "herdr: pane close refused"
+( unset REEVE_HERDR_SOCKET; HERDR_SOCKET_PATH=$STUB_SOCK; : > "$LOG"; . "$ROOT/backends/herdr.sh"; reeve_backend_herdr_kill 'w7|w7:p9|w7:t9' ); rc=$?
+eq  "14 inside a herdr pane, kill closes the tab"           "$rc:$(changed)" "0:tab close w7:t9 --session stub"
+h kill 'w7|w7:p9|w7:t9'; rc=$?
+eq  "14 and with REEVE_HERDR_SOCKET"                        "$rc:$(changed)" "0:tab close w7:t9 --session stub"
+nosock dismiss_dialog 'w7|w7:p9' 2>"$SCRATCH/err"; rc=$?
+eq  "14 deny sends no key to the default session"           "$rc:$(changed)" '1:'
+has "14 saying why"                                         "$(cat "$SCRATCH/err")" "herdr: pane send-keys refused: it changes the server and no socket is named"
+eq  "14 and reads nothing first"                            "$(calls)" ''
+h dismiss_dialog 'w7|w7:p9'; rc=$?
+eq  "14 with a socket named, deny sends Escape"             "$rc:$(changed)" "0:pane send-keys w7:p9 esc --session stub"
+nosock relabel 'w7|w7:p9|w7:t9' "Scout of Percy" 2>"$SCRATCH/err"; rc=$?
+eq  "14 nor does relabel rename anything"                   "$rc:$(changed)" '1:'
+has "14 and says how to name a server"                      "$(cat "$SCRATCH/err")" "set REEVE_HERDR_SOCKET"
+nosock launch 'w7|w7:p9|w7:t9' 'true' 2>"$SCRATCH/err"; rc=$?
+eq  "14 nor is a line run in a pane"                        "$rc:$(changed)" '1:'
+nosock create_endpoint "$PLAIN" "Scout of Percy" "w7$S" 2>"$SCRATCH/err"; rc=$?
+eq  "14 nor an endpoint made"                               "$rc:$(changed)" '1:'
+( unset REEVE_HERDR_SOCKET HERDR_SOCKET_PATH; HERDR_ENV=1 HERDR_TAB_ID=w7:t92; : > "$LOG"; . "$ROOT/backends/herdr.sh"; reeve_backend_herdr_label_own Aldric ) 2>/dev/null; rc=$?
+eq  "14 nor the reeve's own tab labelled"                   "$rc:$(changed)" '1:'
+nosock target_exists 'w7|w7:p9|w7:t9'; rc=$?
+eq  "14 a read still finds the default session"             "$rc" 0
+has "14 on it"                                              "$(calls)" "pane get w7:p9 --session stub"
+has "14 describe says a change will refuse"                 "$(nosock describe)" "no socket named, so dispatch, kill, relabel and deny will refuse: set REEVE_HERDR_SOCKET, or run inside a herdr pane"
+nas "14 not with REEVE_HERDR_SOCKET"                        "$(h describe)" "no socket named"
+nas "14 nor inside a herdr pane"                            "$( ( unset REEVE_HERDR_SOCKET; HERDR_SOCKET_PATH=$STUB_SOCK h describe ) )" "no socket named"
+has "14 as reeve-backend list prints it"                    "$( ( unset REEVE_HERDR_SOCKET; STUB_STATUS_OK=1 "$ROOT/bin/reeve-backend" list 2>/dev/null ) | grep '^herdr')" "no socket named, so dispatch"
+out=$(REEVE_GROUP_NO_CREATE=1 STUB_LABEL=Aldric h ensure_group Aldric "w7$S")
+eq  "14 a named socket still reuses a known group"          "$out" "w7$S"
+
+# Dispatch, the real herdr backend over the stub. From a herdr pane it still
+# makes the hand's tab; from the stripped repro it makes nothing.
+cp "$ROOT/backends/herdr.sh" "$STUB/backends/herdr.sh"
+rm -rf "$REEVE_HOME/state/sessions/lead/group.herdr"
+gh() { # gh <id> [VAR=value...]   go, on herdr, with the env given
+  local id=$1; shift
+  REEVE_SESSION=lead "$ROOT/bin/reeve-brief" "$id" web --office scout >/dev/null 2>&1
+  local f="$REEVE_HOME/errands/$id/brief.md"
+  sed -e 's/{INTENT}/x/' -e 's/{SPEC}/y/' "$f" > "$f.f" && mv "$f.f" "$f"
+  : > "$LOG"
+  OUT=$(env -u REEVE_HERDR_SOCKET -u HERDR_SOCKET_PATH STUB_STATUS_OK=1 STUB_FG=true STUB_WORKTREE_OK=1 \
+          REEVE_SESSION=lead REEVE_ROOT="$STUB" "$@" \
+          "$ROOT/bin/reeve-dispatch" "$id" --backend herdr --harness stub 2>&1); RC=$?
+}
+gh hpane HERDR_ENV=1 HERDR_SOCKET_PATH="$STUB_SOCK" HERDR_PANE_ID=w61:p1 HERDR_WORKSPACE_ID=w61 STUB_WS='w61' STUB_PANES='w61:p9'
+eq  "14 a dispatch from a herdr pane succeeds"              "$RC" 0
+has "14 it takes the reeve's own workspace"                 "$(changed)" "workspace rename w61 Escanor --session stub"
+has "14 and opens the hand's tab in it"                     "$(changed)" "tab create --workspace w61"
+has "14 and runs the hand there"                            "$(changed)" "pane run w61:p9"
+gh hghost HERDR_ENV=1 HERDR_PANE_ID=w61:p1 HERDR_WORKSPACE_ID=w61 STUB_WS='w61' STUB_PANES='w61:p9'
+eq  "14 a dispatch from the stripped repro refuses"         "$([ "$RC" -ne 0 ] && echo refused || echo "rc $RC")" refused
+eq  "14 and changes nothing on the default session"         "$(changed)" ''
+has "14 saying why"                                         "$OUT" "no socket is named"
+unset STUB_WS STUB_TABS STUB_PANES
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

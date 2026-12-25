@@ -16,11 +16,40 @@ _h_session() {
     | jq -r '.sessions[] | select(.default == true) | .name' 2>/dev/null | head -1
 }
 
+# _h_reads <command> <subcommand>   0 when the herdr call only reads.
+# An allowlist, so a call not named here counts as one that changes the server.
+# hall.sh keeps the same list, for the same CLI.
+_h_reads() {
+  case "$1 ${2:-}" in
+    'pane get'|'pane list'|'pane read'|'pane process-info'|'tab get'|'tab list' \
+    |'workspace get'|'workspace list'|'worktree list'|'agent explain'|'agent get' \
+    |'agent wait'|'status server'|'session list') return 0 ;;
+  esac
+  return 1
+}
+
+# _h_may <args...>   0 when this call may be sent, else a refusal on stderr and
+# rc 1. A read may go to the default session, for a reeve outside herdr asking
+# after its hands. A call that changes the server goes only when a socket is
+# named, by $REEVE_HERDR_SOCKET or $HERDR_SOCKET_PATH (herdr sets it into its
+# own panes): a script run with herdr's variables stripped, a repro over a
+# throwaway home, means to reach no server, and the default session is the
+# liege's live one. That fallback, in hall.sh's copy of this file, made the
+# ghost workspaces. The call itself still names its server by --session, as
+# below: the socket is what says a server was meant at all.
+_h_may() {
+  _h_reads "$@" && return 0
+  [ -n "${REEVE_HERDR_SOCKET:-${HERDR_SOCKET_PATH:-}}" ] && return 0
+  echo "herdr: $1 ${2:-} refused: it changes the server and no socket is named, so it is not sent to the default session. set REEVE_HERDR_SOCKET, or run inside a herdr pane" >&2
+  return 1
+}
+
 _h() {
   # Every call carries an explicit --session. Env-only session selection is
   # unreliable the moment a second herdr server is running, and picking the
   # wrong server means mutating panes that belong to someone else's work.
   local ses
+  _h_may "$@" || return 1
   ses=$(_h_session)
   [ -n "$ses" ] || { echo "herdr: no running session" >&2; return 1; }
   local sub=$1; shift
@@ -119,7 +148,14 @@ reeve_backend_herdr_available() {
 }
 
 reeve_backend_herdr_describe() {
-  printf 'herdr %s (session %s)\n' "$(herdr --version 2>/dev/null | awk '{print $NF}')" "$(_h_session)"
+  # A server found only as the default session answers reads, and available
+  # says ok, but every call that changes it refuses (_h_may). Said here, on the
+  # line reeve-backend list and reeve-doctor print, so ok is not read as
+  # "dispatch will work".
+  local note=''
+  [ -n "${REEVE_HERDR_SOCKET:-}${HERDR_SOCKET_PATH:-}" ] \
+    || note='; no socket named, so dispatch, kill, relabel and deny will refuse: set REEVE_HERDR_SOCKET, or run inside a herdr pane'
+  printf 'herdr %s (session %s)%s\n' "$(herdr --version 2>/dev/null | awk '{print $NF}')" "$(_h_session)" "$note"
 }
 
 # _h_sock   the socket of the server _h talks to, or nothing. Workspace ids are
@@ -413,7 +449,10 @@ reeve_backend_herdr_dismiss_dialog() {
   # resolved once, up front, so from that read to the key is exactly one herdr
   # spawn, the send itself. That narrows the window; it cannot close it, since
   # herdr has no conditional send.
+  # Refused up front, before any read: the key is the call that changes the
+  # server, and a refusal after the reads would still have asked them.
   local pane a ses
+  _h_may pane send-keys || return 1
   ses=$(_h_session)
   local REEVE_HERDR_SESSION=$ses
   pane=$(_h_pane "$1")
@@ -582,6 +621,12 @@ reeve_backend_herdr_wait_change() {
 reeve_backend_herdr_kill() {
   local target=$1 ws tab
   tab=$(_h_tab "$target")
+  ws=$(_h_ws "$target")
+  # Asked once, up front, and said: the closes below drop herdr's stderr, which
+  # would swallow this refusal and leave the caller nothing to say why.
+  if [ -n "$tab" ]; then _h_may tab close || return 1
+  elif [ -n "$ws" ]; then _h_may workspace close || return 1
+  else _h_may pane close || return 1; fi
   # Never close what a reused id now names: a target that cannot be shown to be
   # its own pane is left alone. The pane it was made for is gone anyway.
   _h_verified "$target" || { _h_refuse "$target"; return 1; }
@@ -594,7 +639,6 @@ reeve_backend_herdr_kill() {
     _h pane close "$(_h_pane "$target")" >/dev/null 2>&1
     return
   fi
-  ws=$(_h_ws "$target")
   # Close the whole workspace when we own one, since create_endpoint made it.
   # Never close by label: herdr does not enforce label uniqueness and a label
   # match could be a pane of the liege's own.
