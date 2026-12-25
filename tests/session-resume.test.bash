@@ -1002,6 +1002,25 @@ rm -rf "$REEVE_HOME/state/sessions/rival-sid"
 OUT=$(hook SessionStart new-sid "$SCRATCH/new.jsonl" startup | HERDR_PANE_ID=w1:p1 "$START" 2>&1)
 ck_eq '3d no live holder: offered' "$(sys_of "$OUT")" 'Aldric was here, say resume to pick up.'
 
+# An older record of the same name that never ended, on another pane that
+# cannot be asked, is no rival to the reeve now carrying the name: bran1's
+# /clear on its own pane carries Bran on, and its trail is taken, not dropped.
+# Once with that old pane's server gone, once with its socket still there.
+LIVE="$SCRATCH/live.sock"; : > "$LIVE"
+for old_at in "gone:$SCRATCH/gone/herdr.sock" "present:$LIVE"; do
+  old_sock=${old_at#*:}; old_at=${old_at%%:*}
+  fresh_home "home3o-$old_at"
+  reeve oldbran Bran "wT:p3@$old_sock"
+  printf '%s\n' "$(( $(date +%s) - 259000 ))" > "$REEVE_HOME/state/sessions/oldbran/seen"
+  reeve bran1 Bran "w9:p1@$LIVE"
+  printf '%s\n' "$(( $(date +%s) - 60 ))" > "$REEVE_HOME/state/sessions/bran1/seen"
+  hook SessionEnd bran1 "$SCRATCH/t1.jsonl" clear | HERDR_PANE_ID=w9:p1 HERDR_SOCKET_PATH="$LIVE" "$END"
+  C=$(ctx_of "$(hook SessionStart bran2 "$SCRATCH/new.jsonl" clear | HERDR_PANE_ID=w9:p1 HERDR_SOCKET_PATH="$LIVE" "$START" 2>&1)")
+  ck_has "3d old same-name record (socket $old_at): taken over" "$C" "carries on reeve Bran's session bran1"
+  ck_eq "3d old same-name record (socket $old_at): the name" "$(cat "$REEVE_HOME/state/sessions/bran2/name" 2>/dev/null)" Bran
+  ck_not "3d old same-name record (socket $old_at): no rival logged" "$(cat "$REEVE_HOME/state/session-hooks.log" 2>/dev/null)" 'is live again as oldbran'
+done
+
 # Outside herdr, the reeve's own earlier session is no rival: A (fresh
 # heartbeat) is cleared into S1, S1 is cleared again into S2 within the stale
 # window. S2 takes over.

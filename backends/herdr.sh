@@ -459,7 +459,10 @@ reeve_backend_herdr_pane_vacant() {
   procs=$(herdr pane process-info --pane "$pane" --session "$ses" 2>/dev/null \
     | jq -r '.result.process_info.foreground_processes[]?.name // empty' 2>/dev/null)
   [ -n "$procs" ] || return 1
-  ! printf '%s\n' "$procs" | grep -qiE "$_h_harness_re"
+  # 3, not 1: the server answered, and a harness runs there. Only wording
+  # tells this apart from a server that could not be asked.
+  printf '%s\n' "$procs" | grep -qiE "$_h_harness_re" && return 3
+  return 0
 }
 
 reeve_backend_herdr_group_gone() {

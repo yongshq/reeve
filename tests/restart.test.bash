@@ -96,6 +96,11 @@ chmod +x "$FAKE/hall"
 export PATH="$FAKE:$PATH"
 export REEVE_HERDR_SESSION=stub
 export STUB_SOCK="$SCRATCH/herdr.sock"
+# The server's socket file is there: whether it answers is the stub's say.
+: > "$STUB_SOCK"
+# A socket file nothing answers on: a pane that cannot be asked. One that is
+# gone would prove its server gone, and free what it held.
+ELSEWHERE="$SCRATCH/elsewhere.sock"; : > "$ELSEWHERE"
 S="@$STUB_SOCK"
 
 h() { : > "$LOG"; ( . "$ROOT/backends/herdr.sh"; "reeve_backend_herdr_$@" ); }
@@ -105,12 +110,15 @@ lib() { bash -c '. "$0/bin/reeve-lib.sh"; "$@"' "$ROOT" "$@"; }
 SESS="$REEVE_HOME/state/sessions"
 NOW=$(date +%s)
 fresh() { rm -rf "$REEVE_HOME"; mkdir -p "$SESS" "$REEVE_HOME/config" "$REEVE_HOME/errands"; }
-# record <sid> <name> <alive|dead> [<pane>]
+# record <sid> <name> <alive|dead> [<pane>]. Stamped from the clock now, not
+# from $NOW: a run that outlasts session-stale (a slow machine, one that
+# slept) must not turn a live holder dead.
 record() {
+  local now; now=$(date +%s)
   mkdir -p "$SESS/$1"
   printf '%s\n' "$2" > "$SESS/$1/name"
-  if [ "$3" = alive ]; then printf '%s\n' "$NOW" > "$SESS/$1/seen"
-  else printf '%s\n' "$(( NOW - 100000 ))" > "$SESS/$1/seen"; fi
+  if [ "$3" = alive ]; then printf '%s\n' "$now" > "$SESS/$1/seen"
+  else printf '%s\n' "$(( now - 100000 ))" > "$SESS/$1/seen"; fi
   [ -n "${4:-}" ] && printf '%s\n' "$4" > "$SESS/$1/pane"
   return 0
 }
@@ -220,7 +228,7 @@ eq  "4 a pane still running the harness holds it"            "$rc" 1
 has "4 and the refusal says to retry"                        "$got" "retry reeve-name claim Aldric"
 has "4 and to take a pool name only with the liege"          "$got" "only if the liege agrees"
 fresh
-record old Aldric alive "w3:p1@/elsewhere.sock"
+record old Aldric alive "w3:p1@$ELSEWHERE"
 got=$(REEVE_SESSION=new "$ROOT/bin/reeve-name" claim Aldric 2>&1); rc=$?
 eq  "4 a pane that cannot be asked still holds it"           "$rc" 1
 # The heartbeat goes stale on a reeve that sits idle with no gauge refreshing
@@ -230,7 +238,7 @@ record old Aldric dead "w3:p1$S"
 got=$(REEVE_SESSION=new STUB_PANES='w3:p1' STUB_FG=claude "$ROOT/bin/reeve-name" claim Aldric 2>&1); rc=$?
 eq  "4 an idle holder on a pane still running it holds it"   "$rc" 1
 fresh
-record old Aldric dead "w3:p1@/elsewhere.sock"
+record old Aldric dead "w3:p1@$ELSEWHERE"
 got=$(REEVE_SESSION=new "$ROOT/bin/reeve-name" claim Aldric 2>&1); rc=$?
 eq  "4 so does an idle one on a pane that cannot be asked"   "$rc" 1
 # Ended: what SessionEnd leaves, and the successor record session-start writes.

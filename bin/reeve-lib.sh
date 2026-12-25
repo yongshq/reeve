@@ -829,6 +829,37 @@ pane_vacant() {
     >/dev/null 2>&1
 }
 
+# pane_server_gone <pane key>   0 when the server socket the key names is an
+# absolute path no file is at: that server is gone, so no harness runs in any
+# of its panes. The one proof of vacancy that needs no answer from a server. A
+# bare key, a relative path, or a socket file that is there (whether or not
+# anything answers on it) is a no.
+pane_server_gone() {
+  local sock
+  case $1 in *@/*) ;; *) return 1 ;; esac
+  sock=${1#*@}
+  [ ! -e "$sock" ] && [ ! -L "$sock" ]
+}
+
+# pane_asked <pane key> [<backend>]   what the pane's server says, one word:
+# `vacant` (pane_vacant's yes, or pane_server_gone), `running` (it answered
+# that a harness runs there: a backend's pane_vacant exit 3), or `unasked`
+# (anything else: a bare key, a server that does not answer, a backend that
+# cannot say). For wording a refusal; holder_holds decides.
+pane_asked() {
+  local p=$1 rc
+  if pane_server_gone "$p"; then printf 'vacant\n'; return 0; fi
+  case $p in *@*) ;; *) printf 'unasked\n'; return 0 ;; esac
+  "$REEVE_ROOT_D/bin/reeve-backend" call pane_vacant "${p%%@*}" "${p#*@}" --backend "${2:-herdr}" \
+    >/dev/null 2>&1
+  rc=$?
+  case $rc in
+    0) printf 'vacant\n' ;;
+    3) printf 'running\n' ;;
+    *) printf 'unasked\n' ;;
+  esac
+}
+
 # session_backend <sid>   the backend that session's pane lives on: the first
 # word of its `place` record, herdr without one. Every record from before hall
 # has none, and every one of those is a herdr pane.
@@ -1094,23 +1125,61 @@ PANE_SUPERSEDED_EOF
 # A holder with no pane, a reeve in a plain terminal, holds while its heartbeat
 # is fresh: there is nothing else to ask.
 #
+# A holder that passed its name on lets go too: name_passed_on, a later-seen
+# record of that same name on another pane took it under the names lock, which
+# it could only do once this one had let go. So an old record that never ended
+# (a crash, no trail, no successor) never outranks the reeve now carrying its
+# name. And a holder whose pane's server socket is gone holds nothing
+# (pane_server_gone): a dead server must never keep a name from the reeve that
+# carries it on. A socket file that is there but does not answer still holds.
+#
 # A holder on the asking pane is the session /clear replaced, never a rival:
 # that is how a name survives /clear with no hook. A claude nested inside a
-# live reeve's pane looks the same, and without the hooks nothing tells the two
-# apart, so it is accepted: such a nested session inherits the name as before.
-# With the hooks, /clear leaves a trail, and the old session reads ended.
+# live reeve's pane looks the same, and nothing tells the two apart, with or
+# without the hooks: this same-pane check runs before session_ended, so what a
+# SessionEnd trail records never reaches it. It is accepted: such a nested
+# session inherits the name, as it always has.
 holder_holds() {
   local sid=$1 p=$2 pane=$3
   [ "$p" != - ] && pane_eq "$p" "$pane" && return 1
   # Nor the session this one took over from: session_replaced's rule.
   session_replaced "$sid" && return 1
   session_ended "$sid" && return 1
+  name_passed_on "$sid" && return 1
   if [ "$p" = - ]; then
     [ "$(session_state "$sid")" = alive ]
     return
   fi
   pane_superseded "$sid" "$p" && return 1
+  pane_server_gone "$p" && return 1
   ! pane_vacant "$p" "$(session_backend "$sid")"
+}
+
+# name_passed_on <sid>   0 when another record holding that session's name, on
+# a pane other than its own, was seen after it. A name is taken only under the
+# names lock, and only from a holder that has let go, so the later record is
+# proof this one let go first. A later one on its own pane is not: that is a
+# claude nested inside it, or the /clear pane_superseded and session_replaced
+# already judge. A record with no heartbeat proves nothing either way.
+name_passed_on() {
+  local sid=$1 n seen pane f d k p s
+  n=$(session_name "$sid"); [ -n "$n" ] || return 1
+  seen=$(tr -dc '0-9' < "$(session_dir "$sid")/seen" 2>/dev/null)
+  [ -n "$seen" ] || seen=0
+  pane=$(session_pane "$sid" | tr -d '[:space:]')
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    d=$(dirname "$f"); k=$(basename "$d")
+    [ "$k" = "$sid" ] && continue
+    [ "$(session_name "$k")" = "$n" ] || continue
+    p=$(session_pane "$k" | tr -d '[:space:]')
+    [ -n "$pane" ] && [ -n "$p" ] && pane_eq "$p" "$pane" && continue
+    s=$(tr -dc '0-9' < "$d/seen" 2>/dev/null)
+    [ -n "$s" ] && [ "$s" -gt "$seen" ] && return 0
+  done <<NAME_PASSED_EOF
+$(grep -lxF -- "$n" "$REEVE_HOME_D"/state/sessions/*/name 2>/dev/null)
+NAME_PASSED_EOF
+  return 1
 }
 
 # name_live_elsewhere <name> <pane> [<except sid>]
@@ -1289,7 +1358,7 @@ reeve_name() {
     elif cand=$(name_live_elsewhere "$REEVE_NAME" "$pane" "$s"); then
       # The same refusal claim and set give: two live reeves under one name
       # would label their hands alike.
-      warn "REEVE_NAME '$REEVE_NAME' is held by live reeve $cand on another pane. ignored, taking one from the pool"
+      warn "REEVE_NAME '$REEVE_NAME' is held by reeve $cand on another pane. ignored, taking one from the pool"
     else n=$REEVE_NAME
     fi
   fi

@@ -126,24 +126,27 @@ holder() { # holder <sid> <name> <pane> [<place>]
   return 0
 }
 lib() { bash -c '. "$1/bin/reeve-lib.sh"; shift; "$@"' _ "$ROOT" "$@"; }
-holder rh Hugh 'w1:p1@/hall.sock' 'hall default'
-holder rd Odo  'w2:p1@/herdr.sock'
+# Each server's socket file is there, so only the backend can say the pane is
+# vacant: a socket that is gone would answer without asking it.
+HS="$SCRATCH/hall.sock"; DS="$SCRATCH/herdr.sock"; : > "$HS"; : > "$DS"
+holder rh Hugh "w1:p1@$HS" 'hall default'
+holder rd Odo  "w2:p1@$DS"
 : > "$ACTS"; lib holder_live rh
-eq  "4 a hall holder's pane is asked of hall"               "$(acts)" "hall pane_vacant w1:p1 /hall.sock"
+eq  "4 a hall holder's pane is asked of hall"               "$(acts)" "hall pane_vacant w1:p1 $HS"
 : > "$ACTS"; lib holder_live rd
-eq  "4 a holder with no place, of herdr"                    "$(acts)" "herdr pane_vacant w2:p1 /herdr.sock"
+eq  "4 a holder with no place, of herdr"                    "$(acts)" "herdr pane_vacant w2:p1 $DS"
 : > "$ACTS"; lib name_live_elsewhere Hugh 'w9:p9@/x.sock' me >/dev/null
-eq  "4 a name's holder the same way"                        "$(acts)" "hall pane_vacant w1:p1 /hall.sock"
+eq  "4 a name's holder the same way"                        "$(acts)" "hall pane_vacant w1:p1 $HS"
 # Idle past session-stale, its heartbeat no longer counts: only its pane does.
 printf '%s\n' "$(( $(date +%s) - 100000 ))" > "$SESS/rh/seen"
 : > "$ACTS"; lib name_live_elsewhere Hugh 'w9:p9@/x.sock' me >/dev/null; rc=$?
-eq  "4 an idle holder's pane is still asked, of hall"       "$(acts)" "hall pane_vacant w1:p1 /hall.sock"
+eq  "4 an idle holder's pane is still asked, of hall"       "$(acts)" "hall pane_vacant w1:p1 $HS"
 eq  "4 and, not vacant, it holds the name"                  "$rc" 0
 printf '%s\n' "$(date +%s)" > "$SESS/rh/seen"
-printf 'g1@/hall.sock\n' > "$SESS/rh/group.hall"; printf 'g2@/herdr.sock\n' > "$SESS/rd/group.hall"
+printf 'g1@%s\n' "$HS" > "$SESS/rh/group.hall"; printf 'g2@%s\n' "$DS" > "$SESS/rd/group.hall"
 : > "$ACTS"; REEVE_SESSION=me lib group_held_elsewhere me hall >/dev/null
-has "4 a group's holder on hall, of hall"                   "$(acts)" "hall pane_gone w1:p1 /hall.sock"
-has "4 and one with no place, of herdr"                     "$(acts)" "herdr pane_gone w2:p1 /herdr.sock"
+has "4 a group's holder on hall, of hall"                   "$(acts)" "hall pane_gone w1:p1 $HS"
+has "4 and one with no place, of herdr"                     "$(acts)" "herdr pane_gone w2:p1 $DS"
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

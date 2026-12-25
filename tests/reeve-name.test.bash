@@ -88,12 +88,15 @@ SESS="$REEVE_HOME/state/sessions"
 NOW=$(date +%s)
 
 fresh() { rm -rf "$REEVE_HOME"; mkdir -p "$REEVE_HOME/state/sessions" "$REEVE_HOME/config"; }
-# record <sid> <name> <alive|dead> [<pane>]   a session another reeve left
+# record <sid> <name> <alive|dead> [<pane>]   a session another reeve left.
+# Stamped from the clock now, not from $NOW: a run that outlasts session-stale
+# (a slow machine, one that slept) must not turn a live holder dead.
 record() {
+  local now; now=$(date +%s)
   mkdir -p "$SESS/$1"
   printf '%s\n' "$2" > "$SESS/$1/name"
-  if [ "$3" = alive ]; then printf '%s\n' "$NOW" > "$SESS/$1/seen"
-  else printf '%s\n' "$(( NOW - 100000 ))" > "$SESS/$1/seen"; fi
+  if [ "$3" = alive ]; then printf '%s\n' "$now" > "$SESS/$1/seen"
+  else printf '%s\n' "$(( now - 100000 ))" > "$SESS/$1/seen"; fi
   [ -n "${4:-}" ] && printf '%s\n' "$4" > "$SESS/$1/pane"
   return 0
 }
@@ -202,7 +205,7 @@ eq "8 an invalid REEVE_NAME is ignored for the pool" "Aldric" "$(REEVE_NAME='no 
 # The override names a reeve, but never as a second live holder of one name.
 out=$(REEVE_NAME=Hildegard REEVE_SESSION=s3 "$N" 2>"$SCRATCH/err")
 eq "8 a REEVE_NAME a live reeve holds is refused for the pool" "Bran" "$out"
-has "8 with a warning naming the holder" "$(cat "$SCRATCH/err")" "held by live reeve s1"
+has "8 with a warning naming the holder" "$(cat "$SCRATCH/err")" "held by reeve s1"
 record s1 Hildegard dead
 eq "8 once its holder is gone, REEVE_NAME takes it" "Hildegard" \
    "$(REEVE_NAME=Hildegard REEVE_SESSION=s4 "$N" 2>/dev/null)"
@@ -320,6 +323,8 @@ printf '\n--- how long a name is held ---\n'
 # A holder with a pane holds its name while that pane is not provably vacant,
 # whatever its heartbeat says: a reeve quiet past session-stale is still there.
 SOCK="$SCRATCH/herdr.sock"
+# The server's socket file is there: whether it answers is the stub's say.
+: > "$SOCK"
 P="w3:p1@$SOCK"
 claim() { # claim <sid> <name> [<env>...]   rc of a claim from a pane of its own
   local sid=$1 want=$2; shift 2
@@ -349,18 +354,19 @@ trail() { # trail <sid> <name> <ended>
 }
 fresh
 record ended Aldric alive "$P"
-trail ended Aldric "$NOW"
+trail ended Aldric "$(date +%s)"
 eq "18 a holder that left a trail lets go at once" "0" \
    "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=claude)"
 fresh
 record ended Aldric alive "$P"
-trail ended Aldric "$(( NOW - 600 ))"
+trail ended Aldric "$(( $(date +%s) - 600 ))"
 eq "18 not once it was seen after its trail: it came back" "1" \
    "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=claude)"
 fresh
 record ended Aldric alive "$P"
 printf 'next\n' > "$SESS/ended/successor"
-touch -t "$(date -r "$NOW" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$NOW" +%Y%m%d%H%M.%S)" "$SESS/ended/successor"
+t=$(date +%s)
+touch -t "$(date -r "$t" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$t" +%Y%m%d%H%M.%S)" "$SESS/ended/successor"
 eq "18 a holder with a successor record lets go at once" "0" \
    "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=claude)"
 
@@ -368,12 +374,12 @@ eq "18 a holder with a successor record lets go at once" "0" \
 # now. Only once the holder's own heartbeat is stale, never a live reeve's.
 fresh
 record idle Aldric dead "$P"
-mkdir -p "$SESS/later"; printf '%s\n' "$NOW" > "$SESS/later/seen"; printf '%s\n' "$P" > "$SESS/later/pane"
+mkdir -p "$SESS/later"; date +%s > "$SESS/later/seen"; printf '%s\n' "$P" > "$SESS/later/pane"
 eq "19 an idle holder whose pane a later session took lets go" "0" \
    "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=claude)"
 fresh
 record live Aldric alive "$P"
-mkdir -p "$SESS/nested"; printf '%s\n' "$(( NOW + 5 ))" > "$SESS/nested/seen"; printf '%s\n' "$P" > "$SESS/nested/pane"
+mkdir -p "$SESS/nested"; printf '%s\n' "$(( $(date +%s) + 5 ))" > "$SESS/nested/seen"; printf '%s\n' "$P" > "$SESS/nested/pane"
 eq "19 a live holder keeps it, whatever else runs nested in its pane" "1" \
    "$(claim me Aldric STUB_PANES=w3:p1 STUB_FG=claude)"
 # The liege frees a name a reused pane still holds by running set in it.
@@ -431,6 +437,52 @@ fresh; pool
 record a Aldric dead "$P"; record b Bran dead
 eq "20 and takes it once that pane is back at a shell" "Aldric" \
    "$(STUB_SOCK="$SOCK" STUB_PANES=w3:p1 STUB_FG=zsh name s1)"
+
+printf '\n--- an old record of a name never outranks the reeve carrying it ---\n'
+# oldbran crashed days ago and left nothing behind; bran1 has carried Bran
+# since, on another pane, and /clear replaces it with bran2 on that pane. The
+# old record is no rival: the name passed on from it under the names lock.
+GONE="$SCRATCH/gone/herdr.sock"
+seen_at() { printf '%s\n' "$(( $(date +%s) - $2 ))" > "$SESS/$1/seen"; }
+fresh
+record oldbran Bran dead "wT:p3@$GONE"; seen_at oldbran 259000
+record bran1 Bran alive "w9:p1@$SOCK"; seen_at bran1 60
+eq "21 /clear on the live reeve's pane keeps its name past an old one on a gone server" "Bran" \
+   "$(STUB_SOCK="$SOCK" STUB_PANES='w9:p1' STUB_FG=claude HERDR_PANE_ID=w9:p1 HERDR_SOCKET_PATH="$SOCK" name bran2)"
+fresh
+record oldbran Bran dead "wT:p3@$SOCK"; seen_at oldbran 259000
+record bran1 Bran alive "w9:p1@$SOCK"; seen_at bran1 60
+eq "21 and past one on a server that cannot be asked" "Bran" \
+   "$(HERDR_PANE_ID=w9:p1 HERDR_SOCKET_PATH="$SOCK" name bran2)"
+eq "21 the name still held against anyone else, by the reeve carrying it" "1" \
+   "$(claim me Bran STUB_SOCK=)"
+fresh
+record oldbran Bran dead "wT:p3@$SOCK"; seen_at oldbran 60
+record bran1 Bran dead "w9:p1@$SOCK"; seen_at bran1 259000
+eq "21 an older record never outranks a newer one the other way round" "1" \
+   "$(claim me Bran STUB_SOCK=)"
+out=$(STUB_SOCK='' REEVE_SESSION=me HERDR_PANE_ID=w5:p1 HERDR_SOCKET_PATH="$SOCK" "$N" claim Bran 2>&1)
+has "21 and the refusal names the newer" "$out" "held by reeve oldbran"
+
+printf '\n--- a holder whose server is gone holds nothing ---\n'
+# Only a socket file that is gone proves it: one that is there but does not
+# answer still holds, fail closed.
+fresh
+record oldbran Bran dead "wT:p3@$GONE"
+eq "22 a holder on a gone server frees its name for a claim" "0" "$(claim me Bran)"
+fresh; printf 'Bran\nOdo\n' > "$REEVE_HOME/config/reeve-names"
+record oldbran Bran dead "wT:p3@$GONE"; record odo Odo dead
+eq "22 and for the pool" "Bran" "$(STUB_SOCK="$SOCK" name s1)"
+fresh
+record oldbran Bran dead "wT:p3@$SOCK"
+eq "22 a server whose socket is there but does not answer still holds" "1" "$(claim me Bran STUB_SOCK=)"
+out=$(STUB_SOCK='' REEVE_SESSION=me HERDR_PANE_ID=w5:p1 HERDR_SOCKET_PATH="$SOCK" "$N" claim Bran 2>&1)
+has "22 the refusal says held by reeve, not live" "$out" "'Bran' is held by reeve oldbran (last seen 100"
+has "22 and that its pane cannot be asked" "$out" "its pane cannot be asked now"
+case $out in *'live reeve'*) eq "22 never 'live reeve'" "" "$out" ;; *) eq "22 never 'live reeve'" "" "" ;; esac
+out=$(STUB_SOCK="$SOCK" STUB_PANES='wT:p3' STUB_FG=claude REEVE_SESSION=me HERDR_PANE_ID=w5:p1 HERDR_SOCKET_PATH="$SOCK" "$N" claim Bran 2>&1)
+has "22 a pane that answers with a harness running says so" "$out" "once its pane (wT:p3@$SOCK) is closed or no longer runs a harness"
+case $out in *'cannot be asked'*) eq "22 and not that it cannot be asked" "" "$out" ;; *) eq "22 and not that it cannot be asked" "" "" ;; esac
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

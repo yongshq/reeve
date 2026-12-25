@@ -15,15 +15,18 @@
 # claim, set and $REEVE_NAME all refuse a name another reeve holds: two reeves
 # under one name would label their hands alike. A holder with a recorded pane
 # holds while that pane is not provably vacant, however long it has been quiet:
-# its server must answer that the pane is gone or back at a shell, and one that
-# cannot be asked holds it. A holder with no pane holds while its heartbeat is
-# fresh. Either lets go at once when it ended (a trail its SessionEnd left, or
-# a successor record), or when a later session is recorded on its pane after
+# its server must answer that the pane is gone or back at a shell, or its
+# server's socket file must be gone, and a server that is there but cannot be
+# asked holds it. A holder with no pane holds while its heartbeat is fresh.
+# Either lets go at once when it ended (a trail its SessionEnd left, or a
+# successor record), when a later-seen record of the same name on another pane
+# has taken the name on, or when a later session is recorded on its pane after
 # its heartbeat went stale, which is also how the liege frees a name a reused
 # pane still holds: run reeve-name set in that pane. A holder on this same pane
-# is the session /clear replaced, never a rival. On refusal, retry once the
-# holder has gone rather than take a pool name silently; $REEVE_NAME just
-# falls through to the pool, with a warning.
+# is the session /clear replaced, never a rival. The refusal names the holder,
+# when it was last seen, and whether its pane could be asked. On refusal, retry
+# once the holder has gone rather than take a pool name silently; $REEVE_NAME
+# just falls through to the pool, with a warning.
 #
 # The pool never offers a name that still owns something: an errand in flight,
 # an undelivered wake, or a trail inside config/resume-window.
@@ -94,16 +97,28 @@ case $cmd in
     trap 'lock_release "$lk"' EXIT
     if rival=$(name_live_elsewhere "$want" "$(reeve_pane)" "$s"); then
       # A holder that crashed lets go once its pane closes or falls back to a
-      # shell, or, with no pane, once its heartbeat is session-stale old.
-      # Retrying keeps the name; running bare takes a new one for good, which
-      # is the liege's call.
+      # shell, or its server's socket is gone, or, with no pane, once its
+      # heartbeat is session-stale old. Retrying keeps the name; running bare
+      # takes a new one for good, which is the liege's call. The holder may be
+      # quiet, not live, so the refusal says when it was last seen, and whether
+      # its pane could be asked at all.
       where=elsewhere; [ -n "$(reeve_pane)" ] && where='on another pane'
-      if [ -n "$(session_pane "$rival" | tr -d '[:space:]')" ]; then
-        when="once its pane ($(session_pane "$rival" | tr -d '[:space:]')) is closed or no longer runs a harness"
+      seen=$(tr -dc '0-9' < "$(session_dir "$rival")/seen" 2>/dev/null)
+      if [ -n "$seen" ]; then
+        seen="last seen $(( ${REEVE_NOW:-$(date +%s)} - seen ))s ago"
       else
-        when="once its last heartbeat is $(config_get session-stale 900)s old"
+        seen='never seen'
       fi
-      die "'$want' is held by live reeve $rival $where. if that reeve is gone, retry reeve-name $cmd $want $when. a new name from the pool (reeve-name, bare) only if the liege agrees"
+      rp=$(session_pane "$rival" | tr -d '[:space:]')
+      if [ -z "$rp" ]; then
+        when="once its last heartbeat is $(config_get session-stale 900)s old"
+      elif [ "$(pane_asked "$rp" "$(session_backend "$rival")")" = running ]; then
+        when="once its pane ($rp) is closed or no longer runs a harness"
+      else
+        # Held fail closed: nothing answered, so nothing proved it gone.
+        when="once its pane ($rp) can be asked and is closed or no longer runs a harness, or its server's socket is gone. its pane cannot be asked now"
+      fi
+      die "'$want' is held by reeve $rival ($seen) $where. if that reeve is gone, retry reeve-name $cmd $want $when. a new name from the pool (reeve-name, bare) only if the liege agrees"
     fi
     # claim takes back a name a handoff recorded, so a group this session made
     # under another name is let go and claim finds the one its name kept. set
