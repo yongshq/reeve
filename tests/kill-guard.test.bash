@@ -147,7 +147,15 @@ for c in 'x; pkill -f y' \
          $'pgrep -f zsh | while read p\ndo\n  kill -HUP "$p"\ndone' \
          "ps aux | grep zsh | awk '{print \$2}' | while read p; do kill \"\$p\"; done" \
          'lsof -ti:3000 | while read p; do kill -9 "$p"; done' \
-         'for p in $(lsof -t -i:3000); do kill $p; done'; do
+         'for p in $(lsof -t -i:3000); do kill $p; done' \
+         'while read p; do kill $p; done < <(pgrep zsh)' \
+         'while read p; do kill "$p"; done <<< "$(pgrep -f zsh)"' \
+         'pgrep zsh | { while read p; do kill $p; done; }' \
+         'pgrep zsh | (while read p; do kill $p; done)' \
+         'pgrep zsh |& while read p; do kill $p; done' \
+         'for p in $(/usr/bin/pgrep zsh); do kill $p; done' \
+         'for p in $(command pgrep zsh); do kill $p; done' \
+         'pgrep zsh | until ! read p; do kill $p; done'; do
   judge "$c"; rc=$?
   eq "3 refuses: $c" "$rc" 2
 done
