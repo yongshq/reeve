@@ -30,9 +30,18 @@
 # offered, inside config/resume-window like a trail; no digest, there being no
 # transcript on record. While its heartbeat is still fresh, inside
 # config/session-stale, this session is its restart after a crash or a claude
-# nested inside it, and nothing tells which: the crash restart is favoured, so
-# it is offered and routed, the offer saying it goes through only once the old
-# session is gone, and --resume (and so the name claim) refuses until then.
+# nested inside it. Its recorded harness tells which (seat_rival in
+# reeve-lib.sh): still running under another session, this one is nested, and
+# strict seating offers it nothing (below). With none recorded, nothing tells:
+# the crash restart is favoured, so it is offered and routed, the offer saying
+# it goes through only once the old session is gone, and --resume (and so the
+# name claim) refuses until then.
+#
+# Strict seating: in a pane or workspace another live reeve holds, nothing is
+# offered, routed (--check) or taken (--resume refuses), and the hook tells the
+# session which reeve holds the seat and to start a new reeve in another
+# workspace. A /clear or a restart in the reeve's own pane is that reeve
+# carried on, never refused.
 # Found by file name before any python runs, so a hand (REEVE_HAND) or any
 # session with no trail here exits having paid for nothing.
 #
@@ -792,6 +801,23 @@ same=no
 # has its own past, and this pane's last reeve is not it.
 [ "$source" = resume ] && [ "$same" = no ] && exit 0
 
+# Strict seating: another live reeve sits in this pane (its harness still
+# running, so this is a session nested in it, not its /clear or restart) or in
+# this workspace. Nothing is offered, routed or taken, and this session is told
+# who holds the seat; the trail stays for the reeve it belongs to.
+if seat=$(REEVE_SESSION=$sid seat_rival); then
+  case $mode in
+    check) exit 1 ;;
+    resume) die "$(seat_refusal "$seat")" ;;
+  esac
+  log "nothing offered: $(seat_refusal "$seat")"
+  python3 -c 'import json, sys; print(json.dumps({"systemMessage": sys.argv[1], "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": sys.argv[2]}}))' \
+    "Not a reeve here: reeve $(printf '%s' "$seat" | cut -d' ' -f2) already holds this $(printf '%s' "$seat" | cut -d' ' -f3). Start a new reeve in another workspace." \
+    "Strict seating: $(seat_refusal "$seat"). This session is not a reeve: it takes no reeve name, adopts no errands and is offered no resume. Do not run reeve-name, reeve-adopt or reeve-session-start --resume here; if the liege wants a reeve, tell them which reeve holds this seat and to start the new one in another workspace." \
+    || log 'could not write the seat refusal'
+  exit 0
+fi
+
 now=$(date +%s); age=$((now - ended))
 when=$(date -u -r "$ended" +%H:%MZ 2>/dev/null || date -u -d "@$ended" +%H:%MZ 2>/dev/null || printf '%s' "$ended")
 [ "$ended" -gt 0 ] || when='at an unknown time'
@@ -814,7 +840,7 @@ if [ "$mode" = hook ] && [ "$same" = no ] && { [ -z "$f" ] || ! { [ "$reason" = 
     offer_mark "$old" withheld; log "$name not offered: session $after came here after it"
     exit 0
   fi
-  if [ -z "$f" ] && [ "$(session_state "$old")" = alive ]; then
+  if [ -z "$f" ] && [ "$(session_state "$old")" = alive ] && [ "$(harness_state "$old")" != gone ]; then
     offer_mark "$old" alive
   else
     offer_mark "$old" withheld
@@ -836,7 +862,9 @@ if [ "$same" = no ]; then
   # after a crash, or a claude nested inside it, and nothing tells which. The
   # crash restart is favoured: offered and routed, saying so. Only --resume
   # refuses, until that heartbeat goes stale, so a live reeve is never taken.
-  if [ -z "$f" ] && [ "$(session_state "$old")" = alive ]; then
+  # Its recorded harness gone is the proof the heartbeat cannot give: this is
+  # its restart, and nothing waits on the heartbeat.
+  if [ -z "$f" ] && [ "$(session_state "$old")" = alive ] && [ "$(harness_state "$old")" != gone ]; then
     oalive=yes
     if [ "$mode" = resume ]; then
       left=$(( $(num "$(config_get session-stale 900)" 900) - age + 1 ))
@@ -986,6 +1014,9 @@ fi
 carry="$d/carry"
 rm -f "$carry" 2>/dev/null
 : > "$carry.pending" 2>/dev/null || log "could not mark $carry pending"
+# The carry is detached from this hook, so no harness sits above it to read
+# (harness_pid): it is handed this one's, which strict seating compares.
+REEVE_HARNESS_PID=$(harness_pid); export REEVE_HARNESS_PID
 if [ "$mode" = hook ]; then
   python3 -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' \
     "$BIN/reeve-session-start" --carry "$old" "$name" "$same" "$carry" </dev/null >/dev/null 2>&1 &

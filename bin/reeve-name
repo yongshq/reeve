@@ -23,17 +23,28 @@
 # has taken the name on, or when a later session is recorded on its pane after
 # its heartbeat went stale, which is also how the liege frees a name a reused
 # pane still holds: run reeve-name set in that pane. A holder on this same pane
-# is the session /clear replaced, never a rival. The refusal names the holder,
+# is the session /clear replaced, or the one a restart after its harness
+# exited or crashed carries on, never a rival. The refusal names the holder,
 # when it was last seen, and whether its pane could be asked. On refusal, retry
 # once the holder has gone rather than take a pool name silently; $REEVE_NAME
 # just falls through to the pool, with a warning.
 #
+# Strict seating: one live reeve per pane and one per workspace. A session
+# with no name yet, in a pane or workspace another live reeve holds, gets none
+# from any form: a second claude started inside a live reeve's pane, its
+# harness still running, is a rival now, not that reeve carried on. The
+# refusal says which reeve holds the seat, by name and session, and to start
+# the new reeve in another workspace. set is the liege's: it may still rename
+# the reeve that holds the seat, never seat a second one. A hand is no reeve
+# and is never refused; a plain terminal has no seat.
+#
 # The pool never offers a name that still owns something: an errand in flight,
 # an undelivered wake, or a trail inside config/resume-window.
 #
-# Inside herdr, every form also labels the reeve's own workspace with the name,
-# unless another live reeve already holds it, and its own tab, never any other,
-# and neither from inside a hand. A pane is its id plus its server's socket.
+# Inside herdr or hall, every form also labels the reeve's own workspace with
+# the name (strict seating leaves no other live reeve in it), and its own tab,
+# never any other, and neither from inside a hand. A pane is its id plus its
+# server's socket.
 #
 # The session id stays the identity everywhere. A name is what the liege reads.
 #
@@ -93,6 +104,9 @@ label_group() {
 cmd=${1:-}
 case $cmd in
   '')
+    # Strict seating, said as a refusal rather than as "could not assign".
+    # reeve_name asks again under the names lock.
+    if [ -z "$(session_name "$s")" ] && rival=$(seat_rival); then die "$(seat_refusal "$rival")"; fi
     n=$(reeve_name)
     [ -n "$n" ] || die "could not assign a name, check $(session_dir "$s")"
     label_group "$n"
@@ -104,6 +118,10 @@ case $cmd in
       || die "bad name '$want': letters and hyphens, a letter first, at most 12"
     lk=$(lock_acquire names 15 "$(config_get lock-stale 10)") || exit 1
     trap 'lock_release "$lk"' EXIT
+    # Strict seating first: in a seat another live reeve holds, no name at
+    # all, whichever. The seat's own reeve is never its own rival, so set
+    # still renames it.
+    if seat=$(seat_rival); then die "$(seat_refusal "$seat")"; fi
     if rival=$(name_live_elsewhere "$want" "$(reeve_pane)" "$s"); then
       # A holder that crashed lets go once its pane closes or falls back to a
       # shell, or its server's socket is gone, or, with no pane, once its

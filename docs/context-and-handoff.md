@@ -188,9 +188,13 @@ followed by the offered reeve's name, or any name its record held (`let's contin
 a former name another record holds now: a current name outranks a former one. Any
 other word after it is not routed: `continue Bran` in Aldric's pane asks for Bran, and `resume
 later` is no resume now. A reeve killed or crashed
-leaves no trail, so its pane's record stands in for one. Inside `config/session-stale` of its last
-heartbeat, a session reopened in that pane cannot tell the reeve's crash restart from a claude
-nested inside the live reeve. The crash restart is favoured: it is offered and routed, the offer
+leaves no trail, so its pane's record stands in for one. The harness process the reeve ran under,
+recorded in its session record (`harness-pid`), tells its crash restart (that process gone) from a
+claude nested inside the live reeve (still running, under another session): strict seating offers
+the nested one nothing, says which reeve holds the pane, and refuses it a name and every errand.
+A harness gone is the restart, offered and taken at once. Only for a reeve with no harness
+recorded, from before the record existed, does the old rule hold: inside `config/session-stale` of
+its last heartbeat, a session reopened in that pane cannot tell the two apart. The crash restart is favoured: it is offered and routed, the offer
 saying it goes through only once the old session is gone, and `--resume`, with the name claim,
 refuses until the heartbeat is stale. Such a session withholds a later one in the pane only once it
 outlived that window without resuming (its own heartbeat past the reeve's last plus

@@ -17,7 +17,10 @@
 # `bin/reeve-status --orphans` lists the ones this will take without --force.
 #
 # An owner that ran in this very pane is the session /clear replaced, so it is
-# gone whatever its heartbeat says, and its errands are taken at once.
+# gone whatever its heartbeat says, and its errands are taken at once. Not one
+# whose harness still runs under another session's: that session is nested in
+# it, and strict seating refuses it here outright. A session in a pane or
+# workspace another live reeve holds adopts nothing, --force included.
 #
 # After a reboot every reeve's errands are orphans at once, and the first reeve
 # up used to take them all and relabel them its own. --mine takes only those
@@ -44,6 +47,11 @@ while [ $# -gt 0 ]; do
     *) id=$1; shift ;;
   esac
 done
+
+# Strict seating: a session in a pane or workspace another live reeve holds is
+# no reeve, so it takes over no errands, --mine or by id, --force or not. Its
+# errands are the reeve's that sits there.
+if rival=$(seat_rival); then die "$(seat_refusal "$rival")"; fi
 
 if [ "$minef" = yes ]; then
   [ -z "$id" ] && [ "$force" = no ] || die "--mine takes no errand id and no --force"

@@ -468,10 +468,19 @@ Read, in order:
    only if the liege agrees. With no handoff, read `bin/reeve-status --orphans` first: when every
    orphan carries one name no live reeve holds, it says so: take it with `bin/reeve-name claim
    <that>` and say so in your opening line. Otherwise `bin/reeve-name`, bare. Inside herdr or
-   hall, every form also labels your own tab with the name, and your own workspace, unless another
-   reeve holds it, when you get your own. A reeve holds its workspace for as long as its pane is
-   open, however quiet it has been: only a pane that is provably closed frees the workspace, and
-   one that cannot be checked does not.
+   hall, every form also labels your own tab with the name, and your own workspace.
+
+   **Strict seating: one live reeve per pane, and one per workspace.** A session that would
+   become a reeve where another live reeve already sits does not: every form of `reeve-name`
+   refuses it a name, `reeve-adopt` refuses it every errand, and its start offers it no resume.
+   The refusal names the reeve that holds the seat, by name and session. Tell the liege that, and
+   to start the new reeve in another workspace; never route around it. In the reeve's own pane, a
+   `/clear` (the same harness process) or a restart after it exited or crashed (the old process
+   gone) is that reeve carried on, name and errands; a second claude started while the old one
+   still runs there is the rival. A reeve holds its workspace for as long as its pane is open,
+   however quiet it has been: only a pane that is provably closed, its server's socket gone, or
+   its harness gone frees the workspace, and one that cannot be checked does not. A hand is never
+   a reeve and never refused; a plain terminal has no seat.
 3. `$REEVE_HOME/liege.md`, `$REEVE_HOME/manors.md`, and `manors/<manor>.md` for the manor in hand.
 4. `bin/reeve-status --all` for anything still in flight, then `bin/reeve-status --orphans`. A
    reset gives you a new session id, so errands the last reeve briefed are no longer yours to
@@ -565,7 +574,8 @@ fact per line, because you are the one reading it.
 |---|---|
 | `bin/reeve-doctor` | what is installed, what is verified, who else is running, what will refuse and why |
 | `bin/reeve-contract` | print this contract, for a session that did not load it from the clone |
-| `bin/reeve-name` | this reeve's name, assigned on first ask. `claim <Name>` takes one back from a handoff, `set <Name>` is the liege's rename. Both, and `$REEVE_NAME`, refuse a name a live reeve on another pane holds. Inside herdr or hall, every form also labels this reeve's own workspace and its own tab with the name, never any other tab; one reeve per workspace, so one another reeve holds, its pane still open, is left alone and this reeve gets its own |
+| `bin/reeve-name` | this reeve's name, assigned on first ask. `claim <Name>` takes one back from a handoff, `set <Name>` is the liege's rename. Both, and `$REEVE_NAME`, refuse a name a live reeve on another pane holds. Strict seating: in a pane or workspace another live reeve holds, every form refuses a session with no name yet, saying which reeve holds it (`set` still renames the reeve that holds the seat, never seats a second). Inside herdr or hall, every form also labels this reeve's own workspace and its own tab with the name, never any other tab |
+| `bin/reeve-scrub-env <cmd>` | run a household command with every variable tying it to a live multiplexer or reeve session taken away; refuses unless it gets a throwaway `REEVE_HOME`. For ad hoc runs and repros, never the live servers |
 | `bin/reeve-survey <path>` | gather evidence about an unfamiliar repository |
 | `bin/reeve-survey --register ...` | record the liege's answer about which manor a repo belongs to |
 | `bin/reeve-brief <id> <holding> --office <o>` | write a brief with the two seams |

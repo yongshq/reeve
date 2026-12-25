@@ -797,6 +797,20 @@ reeve_pane() {
   printf '%s%s' "$HERDR_PANE_ID" "${HERDR_SOCKET_PATH:+@$HERDR_SOCKET_PATH}" | tr -d '[:space:]'
 }
 
+# reeve_workspace   the workspace this session's pane sits in, as `<workspace
+# id>@<server socket>`, the shape a group id has (reeve_group), so the two
+# compare. Nothing outside herdr or hall, or where the multiplexer does not say:
+# a hand has it taken away at launch, being no reeve.
+reeve_workspace() {
+  if [ "${HALL_ENV:-}" = 1 ]; then
+    [ -n "${HALL_WORKSPACE_ID:-}" ] || return 0
+    printf '%s%s' "$HALL_WORKSPACE_ID" "${HALL_SOCKET_PATH:+@$HALL_SOCKET_PATH}" | tr -d '[:space:]'
+    return 0
+  fi
+  [ -n "${HERDR_WORKSPACE_ID:-}" ] || return 0
+  printf '%s%s' "$HERDR_WORKSPACE_ID" "${HERDR_SOCKET_PATH:+@$HERDR_SOCKET_PATH}" | tr -d '[:space:]'
+}
+
 # pane_eq <a> <b>   one pane. A record written before the socket was kept holds
 # the bare id, and is that same pane when the ids match.
 pane_eq() {
@@ -870,21 +884,134 @@ session_backend() {
   printf '%s\n' "${b:-herdr}"
 }
 
+# --- the harness a session runs in ------------------------------------------
+# A pane runs one harness at a time, unless one is started inside another: a
+# claude run from a live reeve's own shell. Both record the same pane, so the
+# pane alone cannot tell the /clear that carries a reeve on (same harness
+# process, new session id) or its restart (the old process gone) from that
+# nested rival (the old process still running, a different one asking). The
+# harness process can: `harness-pid` in the session record, `<pid> <start
+# time>`, the start time so a pid the system handed out again is never read as
+# the old harness still running.
+
+# harness_bins   the harness binaries this household knows, one per line, by
+# the `bin` each harnesses/*.toml declares.
+harness_bins() {
+  sed -n 's/^bin[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$REEVE_ROOT_D"/harnesses/*.toml 2>/dev/null \
+    | sed 's#.*/##' | grep .
+}
+
+# harness_pid   the pid of the harness this process runs under, or nothing.
+# Up from this process, the first harness binary met, then on up while its
+# parent is the same harness binary again, so a helper the harness runs as a
+# child of itself reads as the harness. A nested harness sits under a shell of
+# the outer one, so it stops there and is told apart. $REEVE_HARNESS_PID
+# overrides it, a pid or empty for none: what bin/reeve-session-start hands the
+# carry it detaches, which has no harness above it any more, and the tests.
+harness_pid() {
+  local p=$$ pp c b bins found='' n=0
+  if [ -n "${REEVE_HARNESS_PID+set}" ]; then
+    case $REEVE_HARNESS_PID in ''|*[!0-9]*) return 0 ;; esac
+    printf '%s\n' "$REEVE_HARNESS_PID"; return 0
+  fi
+  command -v ps >/dev/null 2>&1 || return 0
+  bins=$(harness_bins)
+  while [ "$n" -lt 32 ]; do
+    pp='' c=''
+    read -r pp c <<HARNESS_PS_EOF
+$(ps -o ppid=,comm= -p "$p" 2>/dev/null)
+HARNESS_PS_EOF
+    case $pp in ''|*[!0-9]*) break ;; esac
+    b=${c##*/}
+    if [ -n "$b" ] && lines_has "$b" "$bins"; then found=$p
+    elif [ -n "$found" ]; then break
+    fi
+    [ "$pp" -gt 1 ] || break
+    p=$pp; n=$((n + 1))
+  done
+  [ -n "$found" ] && printf '%s\n' "$found"
+  return 0
+}
+
+# harness_stamp <pid>   "<pid> <start time>" of a running process, or nothing.
+harness_stamp() {
+  local t
+  case $1 in ''|*[!0-9]*) return 0 ;; esac
+  t=$(ps -o lstart= -p "$1" 2>/dev/null | tr -s ' \t' ' ' | sed 's/^ //; s/ $//')
+  [ -n "$t" ] && printf '%s %s\n' "$1" "$t"
+  return 0
+}
+
+# harness_recorded <sid>   the pid that session's harness-pid names, or nothing
+harness_recorded() {
+  local l
+  l=$(head -n 1 "$(session_dir "$1")/harness-pid" 2>/dev/null)
+  l=${l%% *}
+  case $l in ''|*[!0-9]*) return 0 ;; esac
+  printf '%s\n' "$l"
+}
+
+# harness_state <sid>   alive, gone or unknown: whether the harness that
+# session recorded still runs. Unknown for a record without one (written
+# before this existed, or by a process with no harness above it) and where ps
+# cannot answer: never a proof either way.
+harness_state() {
+  local l pid
+  l=$(head -n 1 "$(session_dir "$1")/harness-pid" 2>/dev/null | tr -s ' \t' ' ' | sed 's/ $//')
+  pid=${l%% *}
+  case $pid in ''|*[!0-9]*) printf 'unknown\n'; return 0 ;; esac
+  command -v ps >/dev/null 2>&1 || { printf 'unknown\n'; return 0; }
+  if [ "$(harness_stamp "$pid")" = "$l" ]; then printf 'alive\n'; else printf 'gone\n'; fi
+}
+
+# harness_store <sid>   record the harness this process runs under, unless the
+# one recorded still runs: a second process resuming the same session id
+# elsewhere does not take its record. Nothing when no harness is found.
+harness_store() {
+  local d h st
+  [ "$(harness_state "$1")" = alive ] && return 0
+  h=$(harness_pid); [ -n "$h" ] || return 0
+  st=$(harness_stamp "$h"); [ -n "$st" ] || return 0
+  d=$(session_dir "$1"); mkdir -p "$d" 2>/dev/null || return 0
+  printf '%s\n' "$st" > "$d/harness-pid.$$" 2>/dev/null && mv -f "$d/harness-pid.$$" "$d/harness-pid" \
+    || rm -f "$d/harness-pid.$$"
+  return 0
+}
+
+# harness_rival <sid> [<this harness pid>]   0 when that session's harness
+# still runs and is not this process's own: a harness nested in its pane, never
+# the /clear or the restart that carries it on. No record, a gone one, or this
+# process's own harness unknown: no, which is what a pane alone always said.
+# seat_rival alone fails closed on the unknown.
+harness_rival() {
+  local mine
+  if [ $# -ge 2 ]; then mine=$2; else mine=$(harness_pid); fi
+  [ -n "$mine" ] || return 1
+  [ "$(harness_state "$1")" = alive ] || return 1
+  [ "$(harness_recorded "$1")" != "$mine" ]
+}
+
 # holder_live <sid>   0 when that session still holds what it holds: its
 # heartbeat is fresh, and its recorded pane, if it has one, still runs a
 # harness. A heartbeat alone stays fresh for session-stale after a crash, which
-# kept a reeve relaunched in another pane out of its own name that long.
+# kept a reeve relaunched in another pane out of its own name that long. A pane
+# on a server whose socket is gone runs nothing (pane_server_gone), and a
+# recorded harness that is gone proves the same.
 holder_live() {
   local p
   [ "$(session_state "$1")" = alive ] || return 1
+  [ "$(harness_state "$1")" = gone ] && return 1
   p=$(session_pane "$1" | tr -d '[:space:]')
   [ -n "$p" ] || return 0
+  pane_server_gone "$p" && return 1
   ! pane_vacant "$p" "$(session_backend "$1")"
 }
 
 # session_replaced <sid>   0 when that other session ran in this very pane: the
 # one /clear replaced, whatever its heartbeat says. A pane runs one harness at a
-# time, so it cannot still be there. The same rule names and groups use.
+# time, so it cannot still be there. The same rule names and groups use. Not
+# when its harness still runs and this is another one (harness_rival): that is
+# a harness nested inside it, which replaced nothing.
 #
 # Or when it ended and its successor record leads to this session: what
 # bin/reeve-session-start writes once Claude Code itself said the old session
@@ -895,7 +1022,7 @@ session_replaced() {
   local me
   me=$(reeve_session)
   [ -n "${1:-}" ] && [ -n "$me" ] && [ "$1" != "$me" ] || return 1
-  pane_eq "$(session_pane "$1" | tr -d '[:space:]')" "$(reeve_pane)" && return 0
+  pane_eq "$(session_pane "$1" | tr -d '[:space:]')" "$(reeve_pane)" && ! harness_rival "$1" && return 0
   [ "$(session_follow "$1")" = "$me" ]
 }
 
@@ -1108,9 +1235,14 @@ SESSION_ENDED_EOF
 # command run in that pane (`reeve-name set`, say) records the newer session.
 # Never while the holder's own heartbeat is fresh: a claude nested inside a
 # live reeve's pane records the same pane, and must not take its name away.
+# Nor, heartbeat stale, while the holder's recorded harness still runs, by a
+# later record whose own harness is another: that one is nested, and only a
+# later record under that same harness (its /clear), or one with none
+# recorded, is what runs there now.
 pane_superseded() {
-  local sid=$1 pane=$2 seen f d k s
+  local sid=$1 pane=$2 seen f d k s hp=''
   [ "$(session_state "$sid")" = alive ] && return 1
+  [ "$(harness_state "$sid")" = alive ] && hp=$(harness_recorded "$sid")
   seen=$(tr -dc '0-9' < "$(session_dir "$sid")/seen" 2>/dev/null)
   [ -n "$seen" ] || seen=0
   while IFS= read -r f; do
@@ -1118,6 +1250,10 @@ pane_superseded() {
     d=$(dirname "$f"); k=$(basename "$d")
     [ "$k" = "$sid" ] && continue
     pane_eq "$(head -n 1 "$f" 2>/dev/null | tr -d '[:space:]')" "$pane" || continue
+    if [ -n "$hp" ]; then
+      s=$(harness_recorded "$k")
+      [ -z "$s" ] || [ "$s" = "$hp" ] || continue
+    fi
     s=$(tr -dc '0-9' < "$d/seen" 2>/dev/null)
     [ -n "$s" ] && [ "$s" -gt "$seen" ] && return 0
   done <<PANE_SUPERSEDED_EOF
@@ -1146,15 +1282,17 @@ PANE_SUPERSEDED_EOF
 # (pane_server_gone): a dead server must never keep a name from the reeve that
 # carries it on. A socket file that is there but does not answer still holds.
 #
-# A holder on the asking pane is the session /clear replaced, never a rival:
-# that is how a name survives /clear with no hook. A claude nested inside a
-# live reeve's pane looks the same, and nothing tells the two apart, with or
-# without the hooks: this same-pane check runs before session_ended, so what a
-# SessionEnd trail records never reaches it. It is accepted: such a nested
-# session inherits the name, as it always has.
+# A holder on the asking pane is the session /clear replaced, or the one a
+# restart after its harness exited or crashed carries on, never a rival: that
+# is how a name survives /clear with no hook. A claude nested inside a live
+# reeve's pane is a rival now: the holder's recorded harness still runs, and
+# the asker runs under another (harness_rival). It holds its name against that
+# nested session, which strict seating (seat_rival) refuses outright anyway. A
+# holder with no harness recorded, from before the record existed, is the
+# /clear as it always was, so an upgrade never takes a live reeve's name.
 holder_holds() {
   local sid=$1 p=$2 pane=$3
-  [ "$p" != - ] && pane_eq "$p" "$pane" && return 1
+  [ "$p" != - ] && pane_eq "$p" "$pane" && ! harness_rival "$sid" && return 1
   # Nor the session this one took over from: session_replaced's rule.
   session_replaced "$sid" && return 1
   session_ended "$sid" && return 1
@@ -1314,9 +1452,22 @@ session_names() { # session_names <sid>   every name the record held, current la
     | tr -d ' \t' | grep . | awk '!seen[$0]++'
 }
 
-pane_store() { # pane_store <sid>   record the pane, when there is one and it moved
-  local d p b='' n='' rest; p=$(reeve_pane); [ -n "$p" ] || return 0
+# pane_store <sid>   record the pane, when there is one and it moved. With it,
+# the seat strict seating reads (seat_rival): the workspace the pane sits in,
+# `workspace`, and the harness this process runs under, `harness-pid`
+# (harness_store).
+pane_store() {
+  local d p w b='' n='' rest; p=$(reeve_pane); [ -n "$p" ] || return 0
   d=$(session_dir "$1")
+  mkdir -p "$d" 2>/dev/null || return 0
+  w=$(reeve_workspace)
+  if [ -z "$w" ]; then
+    rm -f "$d/workspace" 2>/dev/null
+  elif [ "$(head -n 1 "$d/workspace" 2>/dev/null)" != "$w" ]; then
+    printf '%s\n' "$w" > "$d/workspace.$$" 2>/dev/null && mv -f "$d/workspace.$$" "$d/workspace" \
+      || rm -f "$d/workspace.$$"
+  fi
+  harness_store "$1"
   if [ "$(session_pane "$1")" = "$p" ]; then
     # Inside hall, a place missing or holding no session name, which a hall
     # that could not say leaves, is asked again rather than kept for life.
@@ -1348,6 +1499,112 @@ place_store() {
   printf 'hall %s\n' "$n" > "$d/place.$$" 2>/dev/null && mv -f "$d/place.$$" "$d/place" || rm -f "$d/place.$$"
 }
 
+# --- strict seating -----------------------------------------------------------
+# One live reeve per pane, and one per workspace (a herdr or hall group). A
+# session that would become a reeve where another live reeve sits does not: no
+# name is granted, no errand adopted, no workspace labelled, no resume offered,
+# and it is told which reeve holds the seat, so the liege starts the new reeve
+# in another workspace. The gates: reeve_name's grant, bin/reeve-name (bare,
+# claim, set), bin/reeve-adopt, bin/reeve-session-start.
+#
+# In the same pane, the harness decides (harness_rival): a /clear keeps the
+# harness process, a restart after an exit or a crash finds the old one gone,
+# and either carries the reeve on, name and all. A second harness while the
+# old one still runs is the rival. A holder with no harness recorded, from
+# before the record existed, carries on as it always did.
+#
+# In the same workspace, from another pane, a holder holds while it is not
+# provably gone: ended (session_ended), carried on by this very session, its
+# name passed on, its pane's server socket gone, its harness gone, its pane
+# superseded or vacant; a harness still running holds it whatever the pane
+# says, and a pane that cannot be asked holds it. Its workspace is the one its
+# pane sits in (`workspace`), or the group its hands open in (`group.<backend>`).
+#
+# Never for a hand (REEVE_HAND), which is no reeve, and never in a plain
+# terminal: no pane, no workspace, nothing to seat.
+
+# seat_rival   "<sid> <name> pane|workspace" of the live reeve holding this
+# session's seat, rc 0, else nothing and rc 1. Only named records hold one. A
+# session that already holds a name is held out only by one seated before it
+# (its pane recorded earlier), so two reeves an older version seated together
+# never shut each other out: the later one is the rival.
+seat_rival() {
+  local me pane ws b mine since f d k n kp kw kg kt how
+  me=$(reeve_session); [ -n "$me" ] || return 1
+  [ -z "${REEVE_HAND:-}" ] || return 1
+  pane=$(reeve_pane); ws=$(reeve_workspace)
+  [ -n "$pane$ws" ] || return 1
+  [ -d "$REEVE_HOME_D/state/sessions" ] || return 1
+  b=herdr; [ "${HALL_ENV:-}" = 1 ] && b=hall
+  mine=$(harness_pid)
+  since=''
+  [ -n "$(session_name "$me")" ] && since=$(file_mtime "$(session_dir "$me")/pane")
+  case $since in *[!0-9]*) since='' ;; esac
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    d=$(dirname "$f"); k=$(basename "$d")
+    [ "$k" = "$me" ] && continue
+    n=$(session_name "$k"); [ -n "$n" ] || continue
+    kp=$(session_pane "$k" | tr -d '[:space:]')
+    how=''
+    if [ -n "$pane" ] && pane_eq "$kp" "$pane"; then
+      how=pane
+    elif [ -n "$ws" ]; then
+      kw=$(head -n 1 "$d/workspace" 2>/dev/null | tr -d '[:space:]')
+      kg=$(head -n 1 "$d/group.$b" 2>/dev/null | tr -d '[:space:]')
+      { pane_eq "$kw" "$ws" || pane_eq "$kg" "$ws"; } && how=workspace
+    fi
+    [ -n "$how" ] || continue
+    if [ -n "$since" ]; then
+      kt=$(file_mtime "$d/pane")
+      case $kt in ''|*[!0-9]*) ;; *) [ "$kt" -ge "$since" ] && continue ;; esac
+    fi
+    seat_holds "$k" "$how" "$mine" || continue
+    printf '%s %s %s\n' "$k" "$n" "$how"
+    return 0
+  done <<SEAT_RIVAL_EOF
+$(grep -l . "$REEVE_HOME_D"/state/sessions/*/name 2>/dev/null)
+SEAT_RIVAL_EOF
+  return 1
+}
+
+# seat_holds <sid> pane|workspace <this harness pid>   0 when that reeve still
+# sits in the seat seat_rival found it in. In the same pane, only a harness of
+# its own still running and not this one holds it; this one unknown, it fails
+# closed. A /clear or a restart never meets that: its predecessor ended, was
+# carried on by this session, or ran under this same harness or one now gone.
+seat_holds() {
+  local k=$1 how=$2 mine=$3 p st
+  session_ended "$k" && return 1
+  [ "$(session_follow "$k")" = "$(reeve_session)" ] && return 1
+  name_passed_on "$k" && return 1
+  p=$(session_pane "$k" | tr -d '[:space:]')
+  [ -n "$p" ] && pane_server_gone "$p" && return 1
+  st=$(harness_state "$k")
+  if [ "$how" = pane ]; then
+    [ "$st" = alive ] || return 1
+    [ -n "$mine" ] || return 0
+    [ "$(harness_recorded "$k")" != "$mine" ]
+    return
+  fi
+  case $st in gone) return 1 ;; alive) return 0 ;; esac
+  if [ -z "$p" ]; then [ "$(session_state "$k")" = alive ]; return; fi
+  pane_superseded "$k" "$p" && return 1
+  ! pane_vacant "$p" "$(session_backend "$k")"
+}
+
+# seat_refusal <seat_rival line>   what a refused session is told, for the
+# liege: who holds the seat and what to do instead.
+seat_refusal() {
+  local k=${1%% *} rest=${1#* } n how
+  n=${rest%% *}; how=${rest#* }
+  if [ "$how" = pane ]; then
+    printf 'not a reeve here: reeve %s (session %s) already sits in this pane and its harness still runs, so this session takes no name and no errands. one reeve per pane and per workspace: start the new reeve in another workspace\n' "$n" "$k"
+  else
+    printf 'not a reeve here: reeve %s (session %s) already holds this workspace, so this session takes no name and no errands. one reeve per pane and per workspace: start the new reeve in another workspace\n' "$n" "$k"
+  fi
+}
+
 # reeve_name_peek   this session's stored name, writing nothing. For a caller
 # that promised to change nothing, a dispatch --dry-run.
 reeve_name_peek() {
@@ -1357,6 +1614,10 @@ reeve_name_peek() {
 
 # reeve_name   this session's name, assigned on first ask. Nothing when the
 # session has no id: there is no record to hold a name, and a caller degrades.
+#
+# No name at all, said once, for a session strict seating refuses (seat_rival):
+# another live reeve already sits in its pane or workspace. A stored name is
+# never taken back here.
 #
 # Order: the stored name; $REEVE_NAME; the name of the session this pane ran
 # before; the first pool name no reeve holds (name_live_elsewhere's rule),
@@ -1373,6 +1634,13 @@ reeve_name() {
   # A caller degrades on an empty name, so the reason is said here, once.
   lk=$(lock_acquire names 15 "$(config_get lock-stale 10)") \
     || { warn "no name: the names lock in $REEVE_HOME_D/state is held, hands go out unlabelled"; return 0; }
+  # Strict seating, under the lock, so two sessions starting together in one
+  # workspace never both pass: the second finds the first's grant.
+  if cand=$(seat_rival); then
+    warn "$(seat_refusal "$cand")"
+    lock_release "$lk"
+    return 0
+  fi
   pane=$(reeve_pane)
   n=$(session_name "$s")
   if [ -z "$n" ] && [ -n "${REEVE_NAME:-}" ]; then
@@ -1474,13 +1742,15 @@ group_known() { # group_known <sid> <backend>   the stored id, or nothing
 # group_held_elsewhere <sid> <backend>   one per line, the group ids other
 # reeves hold on this backend. One reeve per workspace: a reeve never relabels
 # or nests into a group another is using. A holder on this same pane is the
-# session /clear replaced, so it is not a rival, the same as for a name.
+# session /clear replaced, so it is not a rival, the same as for a name, unless
+# its harness still runs and this is another (harness_rival).
 #
 # A holder with a recorded pane holds its group for as long as that pane
 # exists, whatever its heartbeat says: a reeve quiet for an hour is still
-# sitting there. Only a pane its server says is gone frees the group, and a
-# pane that cannot be checked holds it. A holder with no pane, a reeve in a
-# plain terminal, holds while its heartbeat is fresh.
+# sitting there. Only a pane its server says is gone, or its server's socket
+# gone (pane_server_gone), frees the group, and a pane that cannot be checked
+# holds it. A holder with no pane, a reeve in a plain terminal, holds while its
+# heartbeat is fresh.
 #
 # Given <name>, a record under that same name is this reeve's own past, by the
 # name rule: no two live reeves share one. It holds nothing against this one
@@ -1495,7 +1765,8 @@ group_held_elsewhere() {
     [ -n "$n" ] && [ "$(session_name "$k")" = "$n" ] && ! holder_live "$k" && continue
     p=$(session_pane "$k" | tr -d '[:space:]')
     if [ -n "$p" ]; then
-      pane_eq "$p" "$pane" && continue
+      pane_eq "$p" "$pane" && ! harness_rival "$k" && continue
+      pane_server_gone "$p" && continue
       pane_gone "$p" "$(session_backend "$k")" && continue
     else
       [ "$(session_state "$k")" = alive ] || continue
