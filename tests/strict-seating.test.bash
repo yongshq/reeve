@@ -21,7 +21,8 @@
 #   6. a hand in a reeve's workspace: never refused, seats nothing
 #   7. a record from before the harness was recorded: carried on, as today
 #   8. a holder whose server socket is gone frees its workspace and its group
-#   9. two reeves an older version seated together: the later one is the rival
+#   9. two reeves an older version seated together: the later one is the rival,
+#      through the earlier one's /clear and restart; one seated in its gap is not
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 N="$ROOT/bin/reeve-name"
 ADOPT="$ROOT/bin/reeve-adopt"
@@ -313,11 +314,87 @@ EOF
   bash -c '. "$1"; harness_stamp "$2"' _ "$LIB" "$hp" > "$(SESS "$sid")/harness-pid"
 done
 stamp "$(SESS x)/pane" $(( $(date +%s) - 3600 ))
+stamp "$(SESS y)/pane" $(( $(date +%s) - 1800 ))
 as x "$HX" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
 eq "9 the one seated first is not refused" "0" "$rc"
 out=$(as y "$HY" w1:p2 w1 "$ADOPT" --mine 2>&1); rc=$?
 eq "9 the one seated later is" "1" "$rc"
 has "9 by the first" "$out" "reeve Aldric (session x)"
+
+# The first one's /clear: a new session under its same harness, in its pane.
+meta e9 Aldric x
+out=$(hook_in x2 clear | as x2 "$HX" w1:p1 w1 "$START")
+hasnt "9 its /clear is not refused a seat by the later one" "$out" "Not a reeve here"
+out=$(as x2 "$HX" w1:p1 w1 "$N" 2>&1); rc=$?
+eq "9 its /clear keeps the name" "0 Aldric" "$rc $out"
+as x2 "$HX" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 and, named, still adopts" "0" "$rc"
+eq "9 the errand is the /clear's" "x2" "$(owner e9)"
+eq "9 its record carries the first seat time" "$(bash -c '. "$1"; seat_since x' _ "$LIB")" \
+   "$(cut -d' ' -f1 "$(SESS x2)/seated" 2>/dev/null)"
+out=$(as y "$HY" w1:p2 w1 "$ADOPT" --mine 2>&1); rc=$?
+eq "9 the later one is still the rival" "1" "$rc"
+has "9 held out by Aldric" "$out" "reeve Aldric (session x"
+# And a /clear of that /clear: the seat time is carried on again.
+eq "9 a second /clear keeps the name" "Aldric" "$(as x3 "$HX" w1:p1 w1 "$N" 2>/dev/null)"
+as x3 "$HX" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 and adopts" "0" "$rc"
+# Then a crash: the harness gone, a restart in the same pane.
+kill "$HX" 2>/dev/null; wait "$HX" 2>/dev/null
+harness; HX2=$H
+out=$(as x4 "$HX2" w1:p1 w1 "$N" 2>&1); rc=$?
+eq "9 its restart after a crash keeps the name" "0 Aldric" "$rc $out"
+as x4 "$HX2" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 and adopts" "0" "$rc"
+eq "9 the errand is the restart's" "x4" "$(owner e9)"
+out=$(as y "$HY" w1:p2 w1 "$ADOPT" --mine 2>&1); rc=$?
+eq "9 the later one is the rival still" "1" "$rc"
+
+# The restart's own hook path: offered, not refused.
+fresh older-restart
+harness; HX=$H
+harness; HY=$H
+for s in x:Aldric:w1:p1:$HX y:Bran:w1:p2:$HY; do
+  IFS=: read -r sid nm w p hp <<EOF
+$s
+EOF
+  mkdir -p "$(SESS "$sid")"
+  printf '%s\n' "$nm" > "$(SESS "$sid")/name"; date +%s > "$(SESS "$sid")/seen"
+  printf '%s:%s@%s\n' "$w" "$p" "$SOCK" > "$(SESS "$sid")/pane"
+  printf '%s@%s\n' "$w" "$SOCK" > "$(SESS "$sid")/workspace"
+  bash -c '. "$1"; harness_stamp "$2"' _ "$LIB" "$hp" > "$(SESS "$sid")/harness-pid"
+done
+stamp "$(SESS x)/pane" $(( $(date +%s) - 3600 ))
+stamp "$(SESS y)/pane" $(( $(date +%s) - 1800 ))
+kill "$HX" 2>/dev/null; wait "$HX" 2>/dev/null
+harness; HX2=$H
+out=$(hook_in x2 startup | as x2 "$HX2" w1:p1 w1 "$START")
+has "9 a restart of the first is offered its name" "$(sys_of "$out")" "Aldric was here"
+hasnt "9 and not refused by the later one" "$out" "Not a reeve here"
+out=$(as x2 "$HX2" w1:p1 w1 "$START" --resume "$SCRATCH/work" 2>&1); rc=$?
+eq "9 and --resume takes it" "0" "$rc"
+
+# A seat taken while the first was gone is not later: a reeve seated in the
+# gap before its restart holds the workspace against that restart.
+fresh gap
+harness; HX=$H
+harness; HY=$H
+mkdir -p "$(SESS x)" "$(SESS y)"
+printf 'Aldric\n' > "$(SESS x)/name"; printf '%s\n' $(( $(date +%s) - 3000 )) > "$(SESS x)/seen"
+printf 'w1:p1@%s\n' "$SOCK" > "$(SESS x)/pane"; printf 'w1@%s\n' "$SOCK" > "$(SESS x)/workspace"
+bash -c '. "$1"; harness_stamp "$2"' _ "$LIB" "$HX" > "$(SESS x)/harness-pid"
+stamp "$(SESS x)/pane" $(( $(date +%s) - 3600 ))
+kill "$HX" 2>/dev/null; wait "$HX" 2>/dev/null
+printf 'Bran\n' > "$(SESS y)/name"; date +%s > "$(SESS y)/seen"
+printf 'w1:p2@%s\n' "$SOCK" > "$(SESS y)/pane"; printf 'w1@%s\n' "$SOCK" > "$(SESS y)/workspace"
+bash -c '. "$1"; harness_stamp "$2"' _ "$LIB" "$HY" > "$(SESS y)/harness-pid"
+stamp "$(SESS y)/pane" $(( $(date +%s) - 600 ))
+harness; HX2=$H
+out=$(as x2 "$HX2" w1:p1 w1 "$N" 2>&1); rc=$?
+eq "9 a restart after a reeve took the workspace in its gap is refused" "1" "$rc"
+has "9 by the one that took it" "$out" "reeve Bran (session y) already holds this workspace"
+as y "$HY" w1:p2 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 which keeps its seat" "0" "$rc"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
