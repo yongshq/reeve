@@ -54,6 +54,10 @@ while [ $# -gt 0 ]; do
 done
 require_id "$id"
 
+# Strict seating: a session in a pane or workspace another live reeve holds is
+# no reeve, so it sends out no hand, a dry run included.
+if rival=$(seat_rival); then die "$(seat_refusal "$rival")"; fi
+
 run() { if [ "$dry" = yes ]; then printf '  would run: %s\n' "$*"; else "$@"; fi; }
 
 # --- the brief must be complete -------------------------------------------

@@ -472,7 +472,8 @@ Read, in order:
 
    **Strict seating: one live reeve per pane, and one per workspace.** A session that would
    become a reeve where another live reeve already sits does not: every form of `reeve-name`
-   refuses it a name, `reeve-adopt` refuses it every errand, and its start offers it no resume.
+   refuses it a name, `reeve-adopt` refuses it every errand, `reeve-brief` and `reeve-dispatch`
+   refuse it any errand of its own, and its start offers it no resume.
    The refusal names the reeve that holds the seat, by name and session. Tell the liege that, and
    to start the new reeve in another workspace; never route around it. In the reeve's own pane, a
    `/clear` (the same harness process) or a restart after it exited or crashed (the old process

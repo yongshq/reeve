@@ -22,11 +22,16 @@
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/reeve-lib.sh"
 
+case ${1:-} in -h|--help) print_help "$0"; exit 0 ;; esac
+
+# Strict seating: a session in a pane or workspace another live reeve holds is
+# no reeve, so it briefs nothing, and writes nothing on the way to saying so.
+if rival=$(seat_rival); then die "$(seat_refusal "$rival")"; fi
+
 # This session is doing something, so it is demonstrably still here. What the
 # caretaker reads to tell a reeve that is gone from one that is merely quiet.
 session_touch
 
-case ${1:-} in -h|--help) print_help "$0"; exit 0 ;; esac
 id=${1:-}; holding=${2:-}
 shift 2 2>/dev/null || :
 office='' type='' base='' harness='' manor=''

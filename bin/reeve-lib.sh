@@ -1531,10 +1531,11 @@ place_store() {
 # --- strict seating -----------------------------------------------------------
 # One live reeve per pane, and one per workspace (a herdr or hall group). A
 # session that would become a reeve where another live reeve sits does not: no
-# name is granted, no errand adopted, no workspace labelled, no resume offered,
-# and it is told which reeve holds the seat, so the liege starts the new reeve
-# in another workspace. The gates: reeve_name's grant, bin/reeve-name (bare,
-# claim, set), bin/reeve-adopt, bin/reeve-session-start.
+# name is granted, no errand adopted, briefed or dispatched, no workspace
+# labelled, no resume offered, and it is told which reeve holds the seat, so the
+# liege starts the new reeve in another workspace. The gates: reeve_name's
+# grant, bin/reeve-name (bare, claim, set), bin/reeve-adopt, bin/reeve-brief,
+# bin/reeve-dispatch, bin/reeve-session-start.
 #
 # In the same pane, the harness decides (harness_rival): a /clear keeps the
 # harness process, a restart after an exit or a crash finds the old one gone,

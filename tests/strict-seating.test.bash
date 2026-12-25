@@ -25,6 +25,7 @@
 #      through the earlier one's /clear and restart; one seated in its gap is not
 #  10. a harness stamp reads alike whatever the reader's zone and locale
 #  11. a harness another runs directly, no shell between, is its own
+#  12. a session refused a seat briefs and dispatches nothing
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 N="$ROOT/bin/reeve-name"
 ADOPT="$ROOT/bin/reeve-adopt"
@@ -146,6 +147,7 @@ has "1 --mine says the seat is held" "$out" "already sits in this pane"
 out=$(hook_in b startup | as b "$HB" w1:p1 w1 "$START")
 has "1 its start is told, on screen, it is not a reeve here" "$(sys_of "$out")" "Not a reeve here: reeve Aldric"
 has "1 and in its context, by session" "$(ctx_of "$out")" "reeve Aldric (session a)"
+has "1 and told brief and dispatch are not for it" "$(ctx_of "$out")" "reeve-brief, reeve-dispatch"
 hasnt "1 it is offered no resume" "$out" "was here"
 eq "1 and recorded no offer" "no" "$([ -f "$(SESS b)/offer" ] && echo yes || echo no)"
 as b "$HB" w1:p1 w1 "$START" --check "$SCRATCH/work" >/dev/null 2>&1; rc=$?
@@ -430,6 +432,31 @@ eq "11 claude under codex reads as claude, not codex" "${out#* }" "${out%% *}"
 out=$(LIBP="$LIB" CL="$SCRATCH/hbin/claude" "$SCRATCH/hbin/claude" -c \
   '"$CL" -c ". \"\$LIBP\"; printf \"%s %s\\n\" \"\$(harness_pid)\" \$PPID"; :')
 eq "11 claude under claude reads as the outer one" "${out#* }" "${out%% *}"
+
+printf '\n--- 12. a session refused a seat briefs and dispatches nothing ---\n'
+fresh brief
+BRIEF="$ROOT/bin/reeve-brief"
+DISPATCH="$ROOT/bin/reeve-dispatch"
+REPO="$SCRATCH/repo"
+git init -q "$REPO" && git -C "$REPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+harness; HA=$H
+harness; HF=$H
+as a "$HA" w1:p1 w1 "$N" >/dev/null 2>&1
+out=$(as f "$HF" w1:p2 w1 "$BRIEF" t12 "$REPO" --office scout 2>&1); rc=$?
+eq "12 a session refused a seat writes no brief" "1" "$rc"
+has "12 told which reeve holds the seat" "$out" "reeve Aldric (session a) already holds this workspace"
+eq "12 nothing written for the errand" "no" "$([ -e "$REEVE_HOME/errands/t12" ] || [ -e "$REEVE_HOME/state/t12.meta" ] && echo yes || echo no)"
+eq "12 not even its heartbeat" "no" "$([ -e "$(SESS f)/seen" ] && echo yes || echo no)"
+as a "$HA" w1:p1 w1 "$BRIEF" t12 "$REPO" --office scout >/dev/null 2>&1; rc=$?
+eq "12 the reeve that holds it briefs as ever" "0" "$rc"
+out=$(as f "$HF" w1:p2 w1 "$DISPATCH" t12 --dry-run 2>&1); rc=$?
+eq "12 the refused session dispatches nothing, not even a dry run" "1" "$rc"
+has "12 saying why" "$out" "reeve Aldric (session a) already holds this workspace"
+out=$(as f "$HF" w1:p2 w1 "$DISPATCH" t12 2>&1); rc=$?
+eq "12 nor for real" "1" "$rc"
+eq "12 the errand has no hand" "" "$(sed -n 's/^target=//p' "$REEVE_HOME/state/t12.meta" 2>/dev/null)"
+out=$(REEVE_SESSION=t REEVE_HARNESS_PID="$HF" "$BRIEF" t12b "$REPO" --office scout 2>&1); rc=$?
+eq "12 a session with no seat, in a plain terminal, briefs as ever" "0" "$rc"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -813,7 +813,7 @@ if seat=$(REEVE_SESSION=$sid seat_rival); then
   log "nothing offered: $(seat_refusal "$seat")"
   python3 -c 'import json, sys; print(json.dumps({"systemMessage": sys.argv[1], "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": sys.argv[2]}}))' \
     "Not a reeve here: reeve $(printf '%s' "$seat" | cut -d' ' -f2) already holds this $(printf '%s' "$seat" | cut -d' ' -f3). Start a new reeve in another workspace." \
-    "Strict seating: $(seat_refusal "$seat"). This session is not a reeve: it takes no reeve name, adopts no errands and is offered no resume. Do not run reeve-name, reeve-adopt or reeve-session-start --resume here; if the liege wants a reeve, tell them which reeve holds this seat and to start the new one in another workspace." \
+    "Strict seating: $(seat_refusal "$seat"). This session is not a reeve: it takes no reeve name, adopts, briefs and dispatches no errands, and is offered no resume. Do not run reeve-name, reeve-adopt, reeve-brief, reeve-dispatch or reeve-session-start --resume here; if the liege wants a reeve, tell them which reeve holds this seat and to start the new one in another workspace." \
     || log 'could not write the seat refusal'
   exit 0
 fi
