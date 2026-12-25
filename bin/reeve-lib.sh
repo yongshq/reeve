@@ -1448,9 +1448,11 @@ names_owning() {
 # and with it the grant stamp, `named`: `<epoch> <name>`, which name_passed_on
 # orders same-name records by. Written first, so a name never stands with a
 # stamp from an earlier grant; a stamp naming another name is no stamp. Nothing
-# else writes either file: a resume or a heartbeat grants nothing.
+# else writes either file: a resume or a heartbeat grants nothing. A name that
+# changes judges the seat afresh (seated_store): the seat goes with the name.
 name_store() {
-  local d; d=$(session_dir "$1")
+  local d was; d=$(session_dir "$1")
+  was=$(session_name "$1")
   mkdir -p "$d" 2>/dev/null || return 1
   printf '%s %s\n' "$(date +%s)" "$2" > "$d/named.$$" 2>/dev/null && mv -f "$d/named.$$" "$d/named" \
     || { rm -f "$d/named.$$"; return 1; }
@@ -1459,6 +1461,7 @@ name_store() {
   # Every name this session has held, so a group it labelled under an older one
   # is still recognised as its own after a rename. Presentation only.
   grep -qxF -- "$2" "$d/names" 2>/dev/null || printf '%s\n' "$2" >> "$d/names" 2>/dev/null
+  [ "$was" = "$2" ] || seated_store "$1"
   return 0
 }
 
@@ -1513,15 +1516,20 @@ pane_store() {
   fi
 }
 
-# seated_store <sid> [<seat time kept>]   beside a pane just recorded,
-# `seated`: the seat this session carries on from the reeve before it in the
-# pane (seat_carried), so its /clear or restart keeps the seat time its first
-# session took, however many times over; or the one it kept from its own
-# earlier pane in the workspace (pane_store), whichever is earlier. None
-# carried or kept, none recorded.
+# seated_store <sid> [<seat time kept>]   `seated`: the seat this session's
+# name carries in its workspace (name_seat), so a /clear, a restart, a
+# `claude --resume` or a claim of the name, in its pane or a new one of the
+# workspace, keeps the seat time its first session took there, however many
+# times over; or the one it kept from its own earlier pane in the workspace
+# (pane_store), whichever is earlier. None carried or kept, none recorded, and
+# none for a session with no name yet: until it has one, seat_rival judges it
+# as the name it is about to take. Run on a pane move and on a name change
+# (name_store).
 seated_store() {
-  local d sc; d=$(session_dir "$1")
-  sc=$(seat_carried "$1" "$(harness_pid)")
+  local d sc n; d=$(session_dir "$1")
+  n=$(session_name "$1")
+  if [ -z "$n" ]; then rm -f "$d/seated" 2>/dev/null; return 0; fi
+  sc=$(name_seat "$1" "$n" "$(harness_pid)")
   case $sc in *[!0-9]*) sc='' ;; esac
   case ${2:-} in
     ''|*[!0-9]*) ;;
@@ -1587,49 +1595,78 @@ seat_since() {
   printf '%s\n' "$s"
 }
 
-# seat_carried <sid> <this harness pid>   the seat time that session carries
-# on from the reeve before it in this pane (pane_predecessor), or nothing.
-# Carried on: that reeve's harness is this one (a /clear), or gone or never
-# recorded (a restart after an exit or a crash, or a record from before),
-# never one still running that is not this one (a rival nested in its pane).
-# A crash restart is a /clear: the reeve's name and memory are on disk, so it
-# carries the seat time however long it was down and whoever sat in the
-# workspace meanwhile, as `claude --resume` of its session does.
-# The seat goes with the name: carried only by that reeve carried on, a
-# session holding its name, or holding none and about to take it (reeve_name's
-# order: no $REEVE_NAME naming another, its name live on no other pane). Any
-# other reeve landing in its pane is a newcomer, seated from its own pane.
-seat_carried() {
-  local me=$1 mine=$2 p k pn n st
-  p=$(pane_predecessor "$me"); k=${p%% *}; pn=${p#* }
-  [ -n "$k" ] || return 0
-  n=$(session_name "$me")
-  if [ -n "$n" ]; then
-    [ "$n" = "$pn" ] || return 0
-  else
-    if [ -n "${REEVE_NAME:-}" ] && [ "$REEVE_NAME" != "$pn" ] && valid_reeve_name "$REEVE_NAME" \
-      && ! name_live_elsewhere "$REEVE_NAME" "$(reeve_pane)" "$me" >/dev/null; then
-      return 0
+# name_seat <sid> <name> <this harness pid>   the earliest seat time <name>
+# holds in this session's workspace, from the other records of that name there
+# (this pane, where there is no workspace), or nothing. The seat is keyed by
+# the name and the workspace, so a reeve's /clear, its restart after an exit
+# or a crash, `claude --resume` of it, or a claim of its name (a handoff, a
+# trail), in its pane or a new one of the workspace, carries the seat time its
+# first session took there, however long it was down and whoever sat in the
+# workspace meanwhile: its name and memory are on disk. A session of any other
+# name never gets it, and another workspace is a fresh seat. Carried from a
+# record whose harness is this one (a /clear), or gone or never recorded (a
+# restart, or a record from before), never one still running that is not this
+# one (a rival nested in its pane, or the name live elsewhere).
+name_seat() {
+  local me=$1 want=$2 mine=$3 pane ws f d k kp kw st t best=''
+  pane=$(reeve_pane); ws=$(reeve_workspace)
+  [ -n "$want" ] && [ -n "$pane$ws" ] || return 0
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    d=$(dirname "$f"); k=$(basename "$d")
+    [ "$k" = "$me" ] && continue
+    [ "$(session_name "$k")" = "$want" ] || continue
+    kw=$(head -n 1 "$d/workspace" 2>/dev/null | tr -d '[:space:]')
+    if [ -n "$ws" ] && [ -n "$kw" ]; then
+      pane_eq "$kw" "$ws" || continue
+    else
+      kp=$(session_pane "$k" | tr -d '[:space:]')
+      [ -n "$pane" ] && pane_eq "$kp" "$pane" || continue
     fi
-    name_live_elsewhere "$pn" "$(reeve_pane)" "$me" >/dev/null && return 0
-  fi
-  st=$(harness_state "$k")
-  if [ "$st" = alive ]; then
-    [ -n "$mine" ] && [ "$(harness_recorded "$k")" = "$mine" ] || return 0
-  fi
-  seat_since "$k"
+    st=$(harness_state "$k")
+    if [ "$st" = alive ]; then
+      [ -n "$mine" ] && [ "$(harness_recorded "$k")" = "$mine" ] || continue
+    fi
+    t=$(seat_since "$k")
+    case $t in ''|*[!0-9]*) continue ;; esac
+    { [ -z "$best" ] || [ "$t" -lt "$best" ]; } && best=$t
+  done <<NAME_SEAT_EOF
+$(grep -lxF -- "$want" "$REEVE_HOME_D"/state/sessions/*/name 2>/dev/null)
+NAME_SEAT_EOF
+  [ -n "$best" ] && printf '%s\n' "$best"
+  return 0
 }
 
-# seat_rival   "<sid> <name> pane|workspace" of the live reeve holding this
-# session's seat, rc 0, else nothing and rc 1. Only named records hold one. A
-# session that holds a name, or carries on the reeve before it in its pane
-# (its /clear or restart, seat_carried), is held out only by one seated before
-# it (seat_since), so two reeves an older version seated together never shut
-# each other out: the later one is the rival, and the earlier stays earlier
-# through its own /clear and restart, and through a crash: one seated while
-# the earlier was down is the rival when it comes back.
+# name_intended <sid>   the name a session with none would take by itself,
+# reeve_name's order before the pool: $REEVE_NAME, else the name of the reeve
+# before it in its pane, either only when no live reeve on another pane holds
+# it. Nothing when it would draw a new one from the pool.
+name_intended() {
+  local s=$1 pane n
+  pane=$(reeve_pane)
+  if [ -n "${REEVE_NAME:-}" ] && valid_reeve_name "$REEVE_NAME" \
+    && ! name_live_elsewhere "$REEVE_NAME" "$pane" "$s" >/dev/null; then
+    printf '%s\n' "$REEVE_NAME"; return 0
+  fi
+  [ -n "$pane" ] || return 0
+  n=$(pane_predecessor "$s" | cut -d' ' -f2)
+  [ -n "$n" ] && ! name_live_elsewhere "$n" "$pane" "$s" >/dev/null && printf '%s\n' "$n"
+  return 0
+}
+
+# seat_rival [<name>]   "<sid> <name> pane|workspace" of the live reeve holding
+# this session's seat, rc 0, else nothing and rc 1. Only named records hold
+# one. A session that holds a name is judged by its own seat (seat_since); one
+# with none yet as the name it is about to take: <name> (a claim or a set),
+# else the one it would take by itself (name_intended), by that name's seat in
+# this workspace (name_seat), never by its pane alone. Either is held out only
+# by one seated before it, so two reeves an older version seated together
+# never shut each other out: the later one is the rival, and the earlier stays
+# earlier through its own /clear and restart, and through a crash: one seated
+# while the earlier was down is the rival when it comes back. A newcomer, with
+# no seat to carry, is held out by any.
 seat_rival() {
-  local me pane ws b mine since f d k n kp kw kg kt how
+  local me pane ws b mine since f d k n kp kw kg kt how want
   me=$(reeve_session); [ -n "$me" ] || return 1
   [ -z "${REEVE_HAND:-}" ] || return 1
   pane=$(reeve_pane); ws=$(reeve_workspace)
@@ -1638,10 +1675,12 @@ seat_rival() {
   b=herdr; [ "${HALL_ENV:-}" = 1 ] && b=hall
   mine=$(harness_pid)
   since=''
-  if [ -f "$(session_dir "$me")/seated" ]; then since=$(seat_since "$me")
-  elif [ -n "$pane" ]; then since=$(seat_carried "$me" "$mine")
+  if [ -n "$(session_name "$me")" ]; then
+    since=$(seat_since "$me")
+  else
+    want=${1:-}; [ -n "$want" ] || want=$(name_intended "$me")
+    [ -n "$want" ] && since=$(name_seat "$me" "$want" "$mine")
   fi
-  [ -z "$since" ] && [ -n "$(session_name "$me")" ] && since=$(seat_since "$me")
   case $since in *[!0-9]*) since='' ;; esac
   while IFS= read -r f; do
     [ -n "$f" ] || continue
@@ -1796,8 +1835,9 @@ reeve_name() {
     # Ten full pools of live reeves on one home. Still never fail.
     [ -n "$n" ] || n=Reeve
   fi
-  name_store "$s" "$n"
+  # The pane first, so the seat the name carries is judged where it now sits.
   pane_store "$s"
+  name_store "$s" "$n"
   lock_release "$lk"
   printf '%s\n' "$n"
 }

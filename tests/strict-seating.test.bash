@@ -24,10 +24,11 @@
 #   9. two reeves an older version seated together: the later one is the rival,
 #      through the earlier one's /clear and restart; a crash restart is a
 #      /clear, so one seated while the first was down is the rival when it
-#      comes back, by a new session or by claude --resume, in its pane or a
-#      new pane of its workspace, as is one seated after it; the seat goes
-#      with the name, so another reeve landing in a gone reeve's pane carries
-#      none of its seat
+#      comes back, by a new session, by claude --resume or by a claim of its
+#      name, in its pane or a new pane of its workspace, as is one seated
+#      after it; the seat goes with the name, so another reeve landing in a
+#      gone reeve's pane, or claiming another name there, carries none of its
+#      seat
 #  10. a harness stamp reads alike whatever the reader's zone and locale
 #  11. a harness another runs directly, no shell between, is its own
 #  12. a session refused a seat briefs and dispatches nothing
@@ -495,6 +496,18 @@ has "9 a fresh session named another by REEVE_NAME in that pane is refused" "$ou
 eq "9 and takes no name" "" "$(cat "$(SESS c)/name" 2>/dev/null)"
 as x "$HX" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
 eq "9 the holder adopts still" "0" "$rc"
+# Nor by claiming another name there (a handoff resume): judged as the name it
+# takes, never by the gone reeve's pane, and it keeps none of that seat.
+harness; HC2=$H
+out=$(as c2 "$HC2" w1:p3 w1 "$N" claim Cole 2>&1); rc=$?
+eq "9 a fresh session claiming another name in that pane is refused" "1" "$rc"
+has "9 by the holder" "$out" "reeve Aldric (session x) already holds this workspace"
+eq "9 and takes no name by the claim" "" "$(cat "$(SESS c2)/name" 2>/dev/null)"
+eq "9 and records no seat" "" "$(cat "$(SESS c2)/seated" 2>/dev/null)"
+as x "$HX" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 the holder adopts after the claim" "0" "$rc"
+as x "$HX" w1:p1 w1 "$BRIEF" t9g "$REPO" --office scout >/dev/null 2>&1; rc=$?
+eq "9 and briefs" "0" "$rc"
 
 # A crashed reeve whose pane closed with it, back by claude --resume in a new
 # pane of its workspace, keeps its seat time there; in another workspace its
@@ -519,6 +532,28 @@ kill "$HX2" 2>/dev/null; wait "$HX2" 2>/dev/null
 harness; HX3=$H
 hook_in x resume | as x "$HX3" w2:p1 w2 "$START" >/dev/null 2>&1
 eq "9 resumed into another workspace, its seat starts afresh" "" "$(cat "$(SESS x)/seated" 2>/dev/null)"
+
+# The seat is keyed by the name and the workspace, not the session: a fresh
+# session in a new pane of the workspace taking the crashed reeve's name back
+# (a handoff claim) keeps its seat too. Its pane closed with it: here its
+# server's socket gone, so its name is free.
+fresh claim-back
+crashed_x
+printf 'w1:p1@%s\n' "$GONE" > "$(SESS x)/pane"; stamp "$(SESS x)/pane" $(( $(date +%s) - 3600 ))
+harness; HY=$H
+out=$(as y "$HY" w1:p2 w1 "$N" 2>&1); rc=$?
+eq "9 while the first is down, a reeve in its workspace is named (claim back)" "0 Bran" "$rc $out"
+sleep 1
+harness; HX2=$H
+out=$(as x2 "$HX2" w1:p4 w1 "$N" claim Aldric 2>&1); rc=$?
+eq "9 a fresh session in a new pane claims the crashed reeve's name" "0 Aldric" "$rc $out"
+eq "9 with its seat time there" "$(bash -c '. "$1"; seat_since x' _ "$LIB")" \
+   "$(cat "$(SESS x2)/seated" 2>/dev/null)"
+as x2 "$HX2" w1:p4 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 it adopts" "0" "$rc"
+out=$(as y "$HY" w1:p2 w1 "$ADOPT" --mine 2>&1); rc=$?
+eq "9 the one seated while it was down is the rival" "1" "$rc"
+has "9 held out by the claim" "$out" "reeve Aldric (session x2) already holds this workspace"
 
 printf '\n--- 10. the harness stamp reads alike in any zone and locale ---\n'
 fresh stamp

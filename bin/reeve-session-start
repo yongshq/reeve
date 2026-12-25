@@ -805,7 +805,7 @@ same=no
 # running, so this is a session nested in it, not its /clear or restart) or in
 # this workspace. Nothing is offered, routed or taken, and this session is told
 # who holds the seat; the trail stays for the reeve it belongs to.
-if seat=$(REEVE_SESSION=$sid seat_rival); then
+if seat=$(REEVE_SESSION=$sid seat_rival "$name"); then
   case $mode in
     check) exit 1 ;;
     resume) die "$(seat_refusal "$seat")" ;;

@@ -121,7 +121,8 @@ case $cmd in
     # Strict seating first: in a seat another live reeve holds, no name at
     # all, whichever. The seat's own reeve is never its own rival, so set
     # still renames it.
-    if seat=$(seat_rival); then die "$(seat_refusal "$seat")"; fi
+    # A session with no name yet is judged as the name it is taking.
+    if seat=$(seat_rival "$want"); then die "$(seat_refusal "$seat")"; fi
     if rival=$(name_live_elsewhere "$want" "$(reeve_pane)" "$s"); then
       # A holder that crashed lets go once its pane closes or falls back to a
       # shell, or its server's socket is gone, or, with no pane, once its
@@ -152,8 +153,8 @@ case $cmd in
     # renames this reeve, so it keeps its group, relabelled now inside herdr
     # and at the next dispatch outside it, never a second one.
     [ "$cmd" = claim ] && [ "$(session_name "$s")" != "$want" ] && rm -f "$(session_dir "$s")"/group.*
-    name_store "$s" "$want" || die "could not write $(session_dir "$s")/name"
     pane_store "$s"
+    name_store "$s" "$want" || die "could not write $(session_dir "$s")/name"
     lock_release "$lk"; trap - EXIT
     # The workspace label follows the name now, not at the next dispatch.
     label_group "$want"
