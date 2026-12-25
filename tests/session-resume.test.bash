@@ -77,6 +77,13 @@ reeve() {
   [ -n "${3:-}" ] && printf '%s\n' "$3" > "$d/pane"
   return 0
 }
+# seen_named <sid> <seen ago> <named ago>: last seen, and granted its name
+# (name_store's `named` stamp), so many seconds ago.
+seen_named() {
+  local d="$REEVE_HOME/state/sessions/$1" now; now=$(date +%s)
+  printf '%s\n' "$(( now - $2 ))" > "$d/seen"
+  printf '%s %s\n' "$(( now - $3 ))" "$(cat "$d/name")" > "$d/named"
+}
 # hook <event> <sid> <transcript> [<source or reason>] [<cwd>]
 hook() {
   python3 -c '
@@ -1010,16 +1017,30 @@ LIVE="$SCRATCH/live.sock"; : > "$LIVE"
 for old_at in "gone:$SCRATCH/gone/herdr.sock" "present:$LIVE"; do
   old_sock=${old_at#*:}; old_at=${old_at%%:*}
   fresh_home "home3o-$old_at"
-  reeve oldbran Bran "wT:p3@$old_sock"
-  printf '%s\n' "$(( $(date +%s) - 259000 ))" > "$REEVE_HOME/state/sessions/oldbran/seen"
-  reeve bran1 Bran "w9:p1@$LIVE"
-  printf '%s\n' "$(( $(date +%s) - 60 ))" > "$REEVE_HOME/state/sessions/bran1/seen"
+  reeve oldbran Bran "wT:p3@$old_sock"; seen_named oldbran 259000 259000
+  reeve bran1 Bran "w9:p1@$LIVE"; seen_named bran1 60 60
   hook SessionEnd bran1 "$SCRATCH/t1.jsonl" clear | HERDR_PANE_ID=w9:p1 HERDR_SOCKET_PATH="$LIVE" "$END"
   C=$(ctx_of "$(hook SessionStart bran2 "$SCRATCH/new.jsonl" clear | HERDR_PANE_ID=w9:p1 HERDR_SOCKET_PATH="$LIVE" "$START" 2>&1)")
   ck_has "3d old same-name record (socket $old_at): taken over" "$C" "carries on reeve Bran's session bran1"
   ck_eq "3d old same-name record (socket $old_at): the name" "$(cat "$REEVE_HOME/state/sessions/bran2/name" 2>/dev/null)" Bran
   ck_not "3d old same-name record (socket $old_at): no rival logged" "$(cat "$REEVE_HOME/state/session-hooks.log" 2>/dev/null)" 'is live again as oldbran'
 done
+
+# A heartbeat is not a grant. A, an old Bran, let go and B took the name under
+# the lock; then A was resumed, which refreshed its heartbeat past B's and
+# granted nothing, and left no trail. A new session in A's pane is offered
+# nothing and resumes nothing: B, idle, its pane not answering, is still the
+# reeve carrying Bran.
+OTHER="$SCRATCH/other.sock"; : > "$OTHER"
+fresh_home home3g
+reeve B Bran "w2:p1@$LIVE"; seen_named B 2000 5000
+reeve A Bran "w5:p1@$OTHER"; seen_named A 1000 90000
+OUT=$(hook SessionStart n5 "$SCRATCH/new.jsonl" startup | HERDR_PANE_ID=w5:p1 HERDR_SOCKET_PATH="$OTHER" "$START" 2>&1)
+ck_eq '3d resumed old record, carrier elsewhere: no offer' "$(sys_of "$OUT")" ''
+OUT=$(REEVE_SESSION=n5 HERDR_PANE_ID=w5:p1 HERDR_SOCKET_PATH="$OTHER" "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '3d resumed old record, carrier elsewhere: --resume refused' "$RC" 1
+ck_has '3d resumed old record, carrier elsewhere: names the carrier' "$OUT" 'is live again as session B on another pane'
+ck_eq '3d resumed old record, carrier elsewhere: not named Bran' "$(cat "$REEVE_HOME/state/sessions/n5/name" 2>/dev/null)" ''
 
 # Outside herdr, the reeve's own earlier session is no rival: A (fresh
 # heartbeat) is cleared into S1, S1 is cleared again into S2 within the stale

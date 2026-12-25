@@ -1030,6 +1030,19 @@ session_pane() { # session_pane <sid>
   return 0
 }
 
+# name_granted <sid>   when the record's current name was granted, in epoch
+# seconds, from the `named` stamp name_store writes under the names lock.
+# Nothing for a record with no stamp, or a stamp for a name it no longer holds.
+name_granted() {
+  local f t n rest
+  f="$(session_dir "$1")/named"
+  [ -f "$f" ] || return 0
+  { read -r t n rest || [ -n "$t" ]; } < "$f" 2>/dev/null || return 0
+  case $t in ''|*[!0-9]*) return 0 ;; esac
+  [ -n "$n" ] && [ "$n" = "$(session_name "$1")" ] && printf '%s\n' "$t"
+  return 0
+}
+
 reeve_name_pool() {
   # config/reeve-names, one per line, bad lines skipped. Read whole rather than
   # through config_get, which squeezes a file into a single token.
@@ -1125,9 +1138,9 @@ PANE_SUPERSEDED_EOF
 # A holder with no pane, a reeve in a plain terminal, holds while its heartbeat
 # is fresh: there is nothing else to ask.
 #
-# A holder that passed its name on lets go too: name_passed_on, a later-seen
-# record of that same name on another pane took it under the names lock, which
-# it could only do once this one had let go. So an old record that never ended
+# A holder that passed its name on lets go too: name_passed_on, a record of that
+# same name on another pane was granted it later, under the names lock, which
+# it could only be once this one had let go. So an old record that never ended
 # (a crash, no trail, no successor) never outranks the reeve now carrying its
 # name. And a holder whose pane's server socket is gone holds nothing
 # (pane_server_gone): a dead server must never keep a name from the reeve that
@@ -1156,16 +1169,19 @@ holder_holds() {
 }
 
 # name_passed_on <sid>   0 when another record holding that session's name, on
-# a pane other than its own, was seen after it. A name is taken only under the
-# names lock, and only from a holder that has let go, so the later record is
-# proof this one let go first. A later one on its own pane is not: that is a
-# claude nested inside it, or the /clear pane_superseded and session_replaced
-# already judge. A record with no heartbeat proves nothing either way.
+# a pane other than its own, was granted it after this one was. A name is
+# granted only under the names lock, and only from a holder that has let go, so
+# the later grant is proof this one let go first. Granted, never seen: a
+# heartbeat (a resume, any session_touch) refreshes an old record's `seen` with
+# no grant, and must never order the reeve carrying the name behind it. A later
+# one on its own pane is no proof: that is a claude nested inside it, or the
+# /clear pane_superseded and session_replaced already judge. A record with no
+# grant stamp (name_granted), one from a home older than the stamp, proves
+# nothing either way: its holder holds, and as the later one it frees nobody.
 name_passed_on() {
-  local sid=$1 n seen pane f d k p s
+  local sid=$1 n g pane f d k p s
   n=$(session_name "$sid"); [ -n "$n" ] || return 1
-  seen=$(tr -dc '0-9' < "$(session_dir "$sid")/seen" 2>/dev/null)
-  [ -n "$seen" ] || seen=0
+  g=$(name_granted "$sid"); [ -n "$g" ] || return 1
   pane=$(session_pane "$sid" | tr -d '[:space:]')
   while IFS= read -r f; do
     [ -n "$f" ] || continue
@@ -1174,8 +1190,8 @@ name_passed_on() {
     [ "$(session_name "$k")" = "$n" ] || continue
     p=$(session_pane "$k" | tr -d '[:space:]')
     [ -n "$pane" ] && [ -n "$p" ] && pane_eq "$p" "$pane" && continue
-    s=$(tr -dc '0-9' < "$d/seen" 2>/dev/null)
-    [ -n "$s" ] && [ "$s" -gt "$seen" ] && return 0
+    s=$(name_granted "$k")
+    [ -n "$s" ] && [ "$s" -gt "$g" ] && return 0
   done <<NAME_PASSED_EOF
 $(grep -lxF -- "$n" "$REEVE_HOME_D"/state/sessions/*/name 2>/dev/null)
 NAME_PASSED_EOF
@@ -1274,9 +1290,16 @@ names_owning() {
   return 0
 }
 
-name_store() { # name_store <sid> <name>
+# name_store <sid> <name>   grant the name. Only ever under the names lock,
+# and with it the grant stamp, `named`: `<epoch> <name>`, which name_passed_on
+# orders same-name records by. Written first, so a name never stands with a
+# stamp from an earlier grant; a stamp naming another name is no stamp. Nothing
+# else writes either file: a resume or a heartbeat grants nothing.
+name_store() {
   local d; d=$(session_dir "$1")
   mkdir -p "$d" 2>/dev/null || return 1
+  printf '%s %s\n' "$(date +%s)" "$2" > "$d/named.$$" 2>/dev/null && mv -f "$d/named.$$" "$d/named" \
+    || { rm -f "$d/named.$$"; return 1; }
   printf '%s\n' "$2" > "$d/name.$$" 2>/dev/null && mv -f "$d/name.$$" "$d/name" \
     || { rm -f "$d/name.$$"; return 1; }
   # Every name this session has held, so a group it labelled under an older one

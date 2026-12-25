@@ -443,7 +443,14 @@ printf '\n--- an old record of a name never outranks the reeve carrying it ---\n
 # since, on another pane, and /clear replaces it with bran2 on that pane. The
 # old record is no rival: the name passed on from it under the names lock.
 GONE="$SCRATCH/gone/herdr.sock"
-seen_at() { printf '%s\n' "$(( $(date +%s) - $2 ))" > "$SESS/$1/seen"; }
+# seen_at <sid> <ago>   last seen <ago>s ago, and named then too, as a record
+# whose name was granted under the lock at that heartbeat.
+seen_at() {
+  printf '%s\n' "$(( $(date +%s) - $2 ))" > "$SESS/$1/seen"
+  named_at "$1" "$2"
+}
+# named_at <sid> <ago>   the name granted <ago>s ago: name_store's stamp.
+named_at() { printf '%s %s\n' "$(( $(date +%s) - $2 ))" "$(cat "$SESS/$1/name")" > "$SESS/$1/named"; }
 fresh
 record oldbran Bran dead "wT:p3@$GONE"; seen_at oldbran 259000
 record bran1 Bran alive "w9:p1@$SOCK"; seen_at bran1 60
@@ -463,6 +470,59 @@ eq "21 an older record never outranks a newer one the other way round" "1" \
    "$(claim me Bran STUB_SOCK=)"
 out=$(STUB_SOCK='' REEVE_SESSION=me HERDR_PANE_ID=w5:p1 HERDR_SOCKET_PATH="$SOCK" "$N" claim Bran 2>&1)
 has "21 and the refusal names the newer" "$out" "held by reeve oldbran"
+
+# A heartbeat is not a grant. A, the old Bran, let go long ago and B took the
+# name under the lock; then A was resumed (`claude --resume`, any session_touch),
+# which refreshes its `seen` but grants nothing. B, idle, its gauge not yet
+# refreshed, is still the reeve carrying Bran: the newer heartbeat must never
+# order it behind A. Both servers' socket files are there, neither answers.
+OTHER="$SCRATCH/other.sock"; : > "$OTHER"
+resumed_a() {
+  fresh
+  record B Bran alive "w2:p1@$SOCK"; seen_at B 300; named_at B 5000
+  record A Bran alive "w5:p1@$OTHER"; seen_at A 10; named_at A 90000
+}
+resumed_a
+mkdir -p "$REEVE_HOME/state/trails"
+printf 'key=pane w5:p1@%s\nsession=A\nname=Bran\nreason=exit\nended=%s\n' "$OTHER" "$(( $(date +%s) - 10 ))" \
+  > "$REEVE_HOME/state/trails/t-A"
+eq "23 a resumed then ended old record never frees the name from its carrier" "1" \
+   "$(env STUB_SOCK='' REEVE_SESSION=me HERDR_PANE_ID=w9:p9 HERDR_SOCKET_PATH="$SOCK" "$N" claim Bran >/dev/null 2>&1; echo $?)"
+out=$(STUB_SOCK='' REEVE_SESSION=me HERDR_PANE_ID=w9:p9 HERDR_SOCKET_PATH="$SOCK" "$N" claim Bran 2>&1)
+has "23 and the refusal names the carrier" "$out" "held by reeve B"
+resumed_a
+eq "23 nor hands a new session in the old one's pane its name, with no hooks" "Aldric" \
+   "$(STUB_SOCK='' HERDR_PANE_ID=w5:p1 HERDR_SOCKET_PATH="$OTHER" name n5)"
+# The grant decides, whatever the heartbeats say: B, resumed, seen last, was
+# granted Bran before A took it, so a /clear in B's pane does not take it back.
+fresh
+record B Bran alive "w2:p1@$SOCK"; seen_at B 10; named_at B 90000
+record A Bran alive "w5:p1@$OTHER"; seen_at A 300; named_at A 5000
+eq "23 the record granted the name later carries it, not the one seen later" "Aldric" \
+   "$(STUB_SOCK='' HERDR_PANE_ID=w2:p1 HERDR_SOCKET_PATH="$SOCK" name n2)"
+# A record with no grant stamp, from a home older than the stamp, proves
+# nothing: its holder holds, fail closed, whatever the heartbeats say.
+fresh
+record oldbran Bran dead "wT:p3@$SOCK"; seen_at oldbran 259000
+record bran1 Bran alive "w9:p1@$SOCK"; seen_at bran1 60
+rm -f "$SESS/oldbran/named" "$SESS/bran1/named"
+eq "23 with no stamps the old record still holds" "Aldric" \
+   "$(HERDR_PANE_ID=w9:p1 HERDR_SOCKET_PATH="$SOCK" name bran2)"
+fresh
+record oldbran Bran dead "wT:p3@$SOCK"; seen_at oldbran 259000
+record bran1 Bran alive "w9:p1@$SOCK"; seen_at bran1 60
+rm -f "$SESS/oldbran/named"
+eq "23 nor when only the later one has a stamp" "Aldric" \
+   "$(HERDR_PANE_ID=w9:p1 HERDR_SOCKET_PATH="$SOCK" name bran2)"
+fresh
+record oldbran Bran dead "wT:p3@$SOCK"; seen_at oldbran 259000
+record bran1 Bran alive "w9:p1@$SOCK"; seen_at bran1 60
+printf '%s Merek\n' "$(date +%s)" > "$SESS/bran1/named"
+eq "23 nor a stamp granted for another name" "Aldric" \
+   "$(HERDR_PANE_ID=w9:p1 HERDR_SOCKET_PATH="$SOCK" name bran2)"
+fresh
+eq "23 a grant writes its stamp" "Aldric" "$(name s1)"
+has "23 the stamp names the name granted" "$(cat "$SESS/s1/named" 2>/dev/null)" " Aldric"
 
 printf '\n--- a holder whose server is gone holds nothing ---\n'
 # Only a socket file that is gone proves it: one that is there but does not
