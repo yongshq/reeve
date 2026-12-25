@@ -314,31 +314,42 @@ eq  "9 from inside a hand it prints the name"                "$out" Escanor
 eq  "9 and touches no group"                                 "$(calls)" ''
 
 echo "--- 10. one reeve per workspace, through reeve-name and herdr ---"
-# The real herdr backend over the stub, as a reeve inside herdr runs it.
+# The real herdr backend over the stub, as a reeve inside herdr runs it. The
+# server's socket file is there, so a holder on it is never one whose server
+# is gone (which frees it). No harness is recorded (REEVE_HARNESS_PID empty),
+# so a holder's hold rides on its pane alone, wherever this test runs, and
+# each pane that exists runs a harness (STUB_FG), as a live reeve's does.
 SESS="$REEVE_HOME/state/sessions"
+: > "$STUB_SOCK"
 inherdr() { # inherdr <sid> <pane> <ws> [args...]   reeve-name inside herdr
   local sid=$1 pane=$2 ws=$3; shift 3
   : > "$LOG"
   env HERDR_ENV=1 HERDR_SOCKET_PATH="$STUB_SOCK" HERDR_PANE_ID="$pane" ${ws:+HERDR_WORKSPACE_ID="$ws"} \
-    REEVE_SESSION="$sid" "$ROOT/bin/reeve-name" "$@" 2>"$SCRATCH/err"
+    STUB_FG="${STUB_FG:-claude}" REEVE_HARNESS_PID= REEVE_SESSION="$sid" "$ROOT/bin/reeve-name" "$@" 2>"$SCRATCH/err"
 }
 export STUB_WS='w61 w7 w8'
 export STUB_PANES='w61:p1 w61:p2 w61:p3 w9:p1 w5:p1'
 out=$(inherdr r1 w61:p1 w61)
 has "10 the first reeve takes its own workspace"             "$(calls)" "workspace rename w61 $out --session stub"
 eq  "10 and keeps it, with its server"                       "$(cat "$SESS/r1/group.herdr")" "w61$S"
-out=$(inherdr r2 w61:p2 w61)
+# Strict seating: a second reeve in that workspace is refused outright.
+out=$(inherdr r2 w61:p2 w61); rc=$?
+eq  "10 a second reeve in that workspace gets no name"        "$rc:$out" "1:"
 nas "10 a second reeve in that workspace does not rename it" "$(calls)" "workspace rename w61"
-nas "10 nor does reeve-name make it one: dispatch does"      "$(calls)" "workspace create"
-eq  "10 so it keeps no group yet"                            "$([ -f "$SESS/r2/group.herdr" ] && echo kept || echo none)" none
-eq  "10 and it says so, in one line"                         "$(grep -c 'its next dispatch makes one' "$SCRATCH/err")" 1
+nas "10 nor does reeve-name make it one"                     "$(calls)" "workspace create"
+eq  "10 so it keeps no group"                                "$([ -f "$SESS/r2/group.herdr" ] && echo kept || echo none)" none
+eq  "10 and it says which reeve holds it, in one line"       "$(grep -c "reeve $(cat "$SESS/r1/name") (session r1) already holds this workspace" "$SCRATCH/err")" 1
 has "10 the holder's pane is asked of its own server"        "$(calls)" "pane get w61:p1 --session stub"
+# A reeve named there before strict seating still never takes the held
+# workspace: its dispatch makes one of its own.
+printf 'Bran\n' > "$SESS/r2/name"
 : > "$LOG"
 out=$(env HERDR_SOCKET_PATH="$STUB_SOCK" HERDR_WORKSPACE_ID=w61 REEVE_SESSION=r2 \
         bash -c '. "$1/bin/reeve-lib.sh"; reeve_group "$1/bin" herdr "$2"' _ "$ROOT" "$(cat "$SESS/r2/name")" 2>"$SCRATCH/err")
 has "10 its dispatch makes one, under its own name"          "$(calls)" "workspace create --cwd $HOME --label $(cat "$SESS/r2/name") --no-focus"
 eq  "10 kept as its own"                                     "$(cat "$SESS/r2/group.herdr")" "wNEW$S"
 has "10 and the create is said, with its server"             "$(cat "$SCRATCH/err")" "herdr: created workspace wNEW for $(cat "$SESS/r2/name") on $STUB_SOCK"
+rm -rf "$SESS/r2"
 
 # Taking over: only once the holder's pane is closed, whatever its heartbeat.
 printf '1\n' > "$SESS/r1/seen"
@@ -346,12 +357,17 @@ out=$(inherdr r3 w61:p3 w61)
 nas "10 a quiet reeve whose pane is open keeps its workspace" "$(calls)" "workspace rename w61"
 out=$(STUB_PANES='w61:p2 w61:p3' STUB_PANE_ERR=1 inherdr r3 w61:p3 w61)
 nas "10 a pane that cannot be checked keeps it too"          "$(calls)" "workspace rename w61"
-printf 'w61:p1@/elsewhere.sock\n' > "$SESS/r1/pane"
+: > "$SCRATCH/elsewhere.sock"
+printf 'w61:p1@%s\n' "$SCRATCH/elsewhere.sock" > "$SESS/r1/pane"
 out=$(STUB_PANES='w61:p2 w61:p3' inherdr r3 w61:p3 w61)
 nas "10 so does a pane on a server no session answers for"   "$(calls)" "workspace rename w61"
 printf 'w61:p1\n' > "$SESS/r1/pane"
 out=$(STUB_PANES='w61:p2 w61:p3' inherdr r3 w61:p3 w61)
 nas "10 and a bare pane, which names no server to ask"       "$(calls)" "workspace rename w61"
+# A server whose socket file is gone runs nothing in any pane: it frees it.
+printf 'w61:p1@%s\n' "$SCRATCH/gone.sock" > "$SESS/r1/pane"
+out=$(STUB_PANES='w61:p2 w61:p3' inherdr r3 w61:p3 w61)
+has "10 a holder whose server socket is gone frees it"       "$(calls)" "workspace rename w61 $out --session stub"
 printf 'w61:p1@%s\n' "$STUB_SOCK" > "$SESS/r1/pane"
 printf '%s\n' "$(date +%s)" > "$SESS/r1/seen"
 out=$(STUB_PANES='w61:p2 w61:p3' inherdr r3 w61:p3 w61)
