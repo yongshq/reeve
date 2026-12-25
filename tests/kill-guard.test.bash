@@ -162,7 +162,10 @@ for c in 'x; pkill -f y' \
          'pids="$( pgrep -f zsh )"; kill "$pids"' 'pids=$(ps -axo pid,comm | awk "/zsh/{print \$1}"); kill $pids' \
          'p=$(pidof zsh) && kill -HUP $p' 'p=$(fuser 3000/tcp 2>/dev/null); kill $p' \
          'p=$(/usr/bin/pgrep zsh); kill $p' 'p=$(command pgrep zsh); kill $p' \
-         $'pids=$(pgrep -f zsh)\nkill $pids'; do
+         $'pids=$(pgrep -f zsh)\nkill $pids' \
+         'kill $(cd "$(git rev-parse --show-toplevel)" && pgrep -f server)' \
+         'pids=$(echo "$(date)"; pgrep -f zsh); kill $pids' 'pids=$( (true); pgrep -f zsh ); kill $pids' \
+         'mapfile -t pids < <(pgrep -f zsh); kill "${pids[@]}"' 'read p < <(pgrep zsh); kill $p'; do
   judge "$c"; rc=$?
   eq "3 refuses: $c" "$rc" 2
 done
@@ -182,7 +185,10 @@ for c in 'kill "$p"' 'p=$!; kill -HUP "$p"' 'kill -15 "$p"' 'kill -- -"$pgid"' \
          'lsof -i :4321 | grep LISTEN; kill "$p"' \
          'for p in $(pgrep -P $$); do echo $p; done' 'pids=$(pgrep -f zsh); echo $pids' \
          'n=$(ps aux | wc -l); echo "$n"' 'echo `lsof -ti :3000`' 'p=$(cat "$pidfile"); kill "$p"' \
-         'kill "$p"; echo $(date)'; do
+         'kill "$p"; echo $(date)' \
+         'x=`date`; ps aux | grep node; kill "$p"' \
+         'cd `git rev-parse --show-toplevel`; lsof -i :3000; kill "$p"' \
+         'tmux kill-session -t x; echo $(ps -o comm= -p $$)' 'grep -n kill $(ls *.ps)'; do
   judge "$c"; rc=$?
   eq "4 allows: $c" "$rc" 0
 done

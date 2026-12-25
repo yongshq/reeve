@@ -187,7 +187,7 @@ twice:
 | Guard | Catches | Misses |
 |---|---|---|
 | `deny: Bash(pkill:*)`, `Bash(killall:*)` | `a && pkill x`, `(true; pkill x)`, `echo $(pkill x)`, `/usr/bin/pkill x`, `env pkill x`, `true \| pkill x` | `bash -c 'pkill x'`, `sh -c "pkill x"`, and every `kill` form |
-| `PreToolUse` hook on Bash | any command containing `pkill` or `killall`; `kill` aimed at `-1` (`kill -9 -1`, `kill -1` alone); `kill` and `pgrep` in one pipeline; `xargs kill` (`ps \| grep \| awk \| xargs kill`, `lsof -ti :3000 \| xargs kill -9`); `kill` anywhere in a command that holds a search inside `$( )` or backticks (`kill $(ps ...)`, `kill $(lsof ...)`, `kill $(pidof ...)`, `kill $(fuser ...)`, `` kill `lsof -t -i:3000` ``, and a search saved to a variable first: `pids=$(pgrep -f zsh); kill $pids`, `pids=$(lsof -ti:3000); kill $pids`, `` pids=`pgrep -f zsh`; kill $pids ``, `select p in $(pgrep zsh); do kill $p; break; done`, split over lines too); `fuser -k`; a loop over a search that kills, in any shape: piped (`pgrep -f x \| while read p; do kill $p; done`, `ps aux \| grep \| awk \| while ...`, `lsof -ti:3000 \| while ...`, `\|&`, into `{ while ...; }` or `( while ... )`, split over lines too), fed (`done < <(pgrep zsh)`, `done <<< "$(pgrep -f zsh)"`), iterated (`for p in $(pgrep zsh); do kill $p; done`, backticks, `$(/usr/bin/pgrep ...)`, `$(command pgrep ...)`, `for p in $(lsof -t -i:3000); ...`) or `until`: a loop word, a search tool and `kill` anywhere in one command | a search saved to a file and read back by a later command (`pgrep x > f; kill $(cat f)`), and any other spelling: the office text is the guard there |
+| `PreToolUse` hook on Bash | any command containing `pkill` or `killall`; `kill` aimed at `-1` (`kill -9 -1`, `kill -1` alone); `kill` and `pgrep` in one pipeline; `xargs kill` (`ps \| grep \| awk \| xargs kill`, `lsof -ti :3000 \| xargs kill -9`); `kill` anywhere in a command that holds a search inside `$( )`, a process substitution `<( )` or an open backtick pair, after at most one level of nested `( )` within it (`kill $(ps ...)`, `kill $(lsof ...)`, `kill $(pidof ...)`, `kill $(fuser ...)`, `` kill `lsof -t -i:3000` ``, `kill $(cd "$(git rev-parse --show-toplevel)" && pgrep -f server)`, `pids=$( (true); pgrep -f zsh ); kill $pids`, and a search saved to a variable first: `pids=$(pgrep -f zsh); kill $pids`, `pids=$(lsof -ti:3000); kill $pids`, `` pids=`pgrep -f zsh`; kill $pids ``, `mapfile -t pids < <(pgrep -f zsh); kill "${pids[@]}"`, `read p < <(pgrep zsh); kill $p`, `select p in $(pgrep zsh); do kill $p; break; done`, split over lines too); `fuser -k`; a loop over a search that kills, in any shape: piped (`pgrep -f x \| while read p; do kill $p; done`, `ps aux \| grep \| awk \| while ...`, `lsof -ti:3000 \| while ...`, `\|&`, into `{ while ...; }` or `( while ... )`, split over lines too), fed (`done < <(pgrep zsh)`, `done <<< "$(pgrep -f zsh)"`), iterated (`for p in $(pgrep zsh); do kill $p; done`, backticks, `$(/usr/bin/pgrep ...)`, `$(command pgrep ...)`, `for p in $(lsof -t -i:3000); ...`) or `until`: a loop word, a search tool and `kill` anywhere in one command | a search saved to a file and read back by a later command (`pgrep x > f; kill $(cat f)`), a search inside `$( )` after a substitution nested two deep in it (`pids=$(cd "$(dirname "$(pwd)")" && lsof -ti :3000); kill $pids`), and any other spelling: the office text is the guard there |
 
 Measured against claude 2.1.352 with `claude -p --settings`, a `cal` deny standing in for `pkill`
 so the probe sent no signal; the hook was measured by refusing `echo pkill`. The hook is inline in
@@ -204,14 +204,20 @@ It reads each pipeline on its own, so `pgrep` in one command and `kill "$p"` in 
 (`pgrep -f x && kill "$p"`, `kill "$p"; sleep 1; pgrep -P $$`) pass. A loop is the exception: once a
 command holds a loop word and a search tool, `kill` anywhere in it is refused, even as a later
 command after the loop's `done` (`lsof -i :4321 | while read l; do echo "$l"; done; kill "$p"`),
-so split that into two calls. A search inside `$( )` or backticks is the other exception: `kill`
-anywhere in that command is refused, so `pids=$(pgrep -f zsh); kill $pids` cannot slip past by
-saving the search to a variable first. Accepted false refusals, all failing safe, each passing
-once the search and the `kill` go in separate calls: `for c in $(docker ps -q); do docker kill $c;
-done` and `docker kill $(docker ps -q)`, which signal containers, not host processes; an own-PID
-kill sharing a command with an unrelated search in a substitution, such as
-`kill "$p"; echo $(ps -p "$p" -o comm=)`, `` kill "$p"; test -z "`pgrep -P $$`" `` or
-`n=$(lsof -ti :3000 | wc -l); kill "$p"`. A substitution with no `kill` in its command passes
+so split that into two calls. A search inside `$( )`, `<( )` or an open backtick pair is the
+other exception, when at most one level of nested `( )` comes before it within the substitution:
+`kill` anywhere in that command is refused, so `pids=$(pgrep -f zsh); kill $pids` and
+`mapfile -t pids < <(pgrep -f zsh); kill "${pids[@]}"` cannot slip past by saving the search to a
+variable first. A search after a closed backtick pair (`` x=`date`; ps aux; kill "$p" ``) is not
+in one and passes. For this exception `kill` counts only as a word of its own, so
+`tmux kill-session` and `--kill-after` do not, and `ps` after a dot (`*.ps`) is a file name, not a
+search. Accepted false refusals, all failing safe, each passing once the search and the `kill` go
+in separate calls:
+`for c in $(docker ps -q); do docker kill $c; done` and `docker kill $(docker ps -q)`, which
+signal containers, not host processes; an own-PID kill sharing a command with an unrelated search
+in a substitution, such as `kill "$p"; echo $(ps -p "$p" -o comm=)`,
+`` kill "$p"; test -z "`pgrep -P $$`" ``, `n=$(lsof -ti :3000 | wc -l); kill "$p"` or
+`diff <(ps aux) f; kill "$p"`. A substitution with no `kill` in its command passes
 (`for p in $(pgrep -P $$); do echo $p; done`). A `-1` is refused only as a target: as the signal
 before a PID (`kill -1 "$p"`, which is SIGHUP) it passes. `kill $(cat "$pidfile")` passes, since
 a pid file is how a hand keeps a PID it started.
