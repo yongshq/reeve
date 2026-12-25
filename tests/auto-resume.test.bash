@@ -1,0 +1,302 @@
+#!/usr/bin/env bash
+# Auto-resume: the liege's first message in the pane a reeve just left, inside
+# config/auto-resume-window (default 900s, 0 off) of its end, resumes it, and
+# is then answered; `fresh` turns it down; past the window the say-resume offer
+# stands. bin/reeve-session-start records the offer, bin/reeve-resume-route
+# routes the first prompt. Fixture hook inputs, no Claude Code, no backend:
+#   1. a pane's trail inside the window: offered as auto, "hi" routed to
+#      --resume with the message kept, once; a later "hi" never, a later
+#      "resume" by the phrase as before; end to end, --resume takes it
+#   2. `fresh`, any case, trailing . or !: declined, the offer withdrawn, a
+#      later "resume" not routed either; "fresh start" is not fresh
+#   3. past the window, window 0, a directory trail, the directory fallback
+#      inside a pane: the say-resume offer only, "hi" not routed, "resume" is
+#   4. a pane's last reeve with no trail: auto; still alive by its heartbeat,
+#      routed with the caveat and --resume refuses, unchanged
+#   5. never auto: a hand, a session already holding a name, a phrase naming
+#      another reeve; the window measured at the start, not the prompt; two
+#      copies of the route on one prompt say it once; a session with no offer
+#      writes nothing
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+END="$ROOT/bin/reeve-session-end"
+START="$ROOT/bin/reeve-session-start"
+ROUTE="$ROOT/bin/reeve-resume-route"
+
+PASS=0; FAIL=0
+ok()  { PASS=$((PASS+1)); printf 'ok    %s\n' "$1"; }
+bad() {
+  FAIL=$((FAIL+1)); printf 'FAIL  %s\n' "$1"
+  [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/        /'
+}
+ck_eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "got [$2] want [$3]"; fi; }
+ck_has() { case $2 in *"$3"*) ok "$1" ;; *) bad "$1" "output did not mention [$3]: $(printf '%s' "$2" | head -c 600)" ;; esac; }
+ck_not() { case $2 in *"$3"*) bad "$1" "output mentioned [$3]" ;; *) ok "$1" ;; esac; }
+
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/reeve-auto-resume-test.XXXXXX") || exit 1
+SCRATCH=$(cd -P "$SCRATCH" && pwd)
+SOCKD="$SCRATCH/sock"; mkdir -p "$SOCKD"; : > "$SOCKD/herdr.sock"
+trap 'rm -rf "$SCRATCH"' EXIT
+
+unset CLAUDE_CODE_SESSION_ID REEVE_HAND REEVE_SESSION REEVE_NAME \
+  HERDR_ENV HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_TAB_ID HERDR_WORKSPACE_ID \
+  REEVE_BACKEND HALL_ENV HALL_PANE_ID HALL_SOCKET_PATH HALL_TAB_ID HALL_WORKSPACE_ID HALL_BIN_PATH \
+  HALL_SESSION HALL_CLIENT_SOCKET_PATH REEVE_HALL_BIN REEVE_HALL_SOCKET REEVE_HALL_SESSION
+
+# A stubbed code root, so no backend is ever asked anything real.
+STUB="$SCRATCH/root"
+mkdir -p "$STUB/backends" "$STUB/harnesses"
+cp -R "$ROOT/offices" "$STUB/offices"
+cat > "$STUB/backends/stub.sh" <<'ADAPTER'
+reeve_backend_stub_available()       { return 0; }
+reeve_backend_stub_describe()        { printf 'stub backend\n'; }
+reeve_backend_stub_create_endpoint() { printf 'stub:1\n'; }
+reeve_backend_stub_launch()          { return 0; }
+reeve_backend_stub_agent_state()     { printf 'alive\n'; }
+reeve_backend_stub_attention_state() { printf 'settled\n'; }
+reeve_backend_stub_wait_change()     { return 2; }
+reeve_backend_stub_kill()            { return 0; }
+ADAPTER
+export REEVE_ROOT="$STUB"
+
+fresh_home() {
+  export REEVE_HOME="$SCRATCH/$1"
+  mkdir -p "$REEVE_HOME/state/sessions" "$REEVE_HOME/config"
+  printf 'stub\n' > "$REEVE_HOME/config/backend"
+}
+# reeve <sid> <name> <seen epoch> [<pane>]: a reeve's session record
+reeve() {
+  local d="$REEVE_HOME/state/sessions/$1"
+  mkdir -p "$d"
+  printf '%s\n' "$2" > "$d/name"
+  printf '%s\n' "$3" > "$d/seen"
+  [ -n "${4:-}" ] && printf '%s\n' "$4" > "$d/pane"
+  return 0
+}
+# hook <event> <sid> <transcript> [<source or reason>] [<cwd>]
+hook() {
+  python3 -c '
+import json, sys
+ev, sid, tp, extra, cwd = sys.argv[1:6]
+h = {"session_id": sid, "transcript_path": tp, "cwd": cwd, "hook_event_name": ev}
+h["reason" if ev == "SessionEnd" else "source"] = extra
+print(json.dumps(h))' "$1" "$2" "$3" "${4:-clear}" "${5:-$SCRATCH/work}" 2>/dev/null
+}
+# prompt <sid> <text> [<cwd>]: a UserPromptSubmit hook input
+prompt() {
+  python3 -c '
+import json, sys
+print(json.dumps({"session_id": sys.argv[1], "prompt": sys.argv[2], "cwd": sys.argv[3],
+                  "hook_event_name": "UserPromptSubmit", "transcript_path": "/x.jsonl"}))' \
+    "$1" "$2" "${3:-$SCRATCH/work}" 2>/dev/null
+}
+mkdir -p "$SCRATCH/work"
+printf '%s\n' '{"type":"user","timestamp":"2026-12-25T10:00:00Z","message":{"role":"user","content":"hello reeve"}}' > "$SCRATCH/t.jsonl"
+sys_of() { printf '%s' "$1" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("systemMessage", ""))' 2>/dev/null; }
+ctx_of() { printf '%s' "$1" | python3 -c 'import json, sys; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])' 2>/dev/null; }
+offer_of() { cat "$REEVE_HOME/state/sessions/$1/offer" 2>/dev/null; }
+NOW=$(date +%s)
+P="wA:p1@$SOCKD/herdr.sock"
+H="HERDR_PANE_ID=wA:p1 HERDR_SOCKET_PATH=$SOCKD/herdr.sock"
+AUTO_LINE='Aldric was here: your first message resumes it. Say fresh to start plain.'
+SAY_LINE='Aldric was here, say resume to pick up.'
+# ended <seconds ago>: backdate the trail's end, and the old session's last
+# heartbeat with it, or it reads as seen after it ended
+ended() {
+  local t; t=$(ls "$REEVE_HOME/state/trails/"* | head -n 1)
+  sed "s/^ended=.*/ended=$((NOW - $1))/" "$t" > "$t.new" && mv "$t.new" "$t"
+  printf '%s\n' "$((NOW - $1))" > "$REEVE_HOME/state/sessions/old/seen"
+}
+# pane_trail <home>: reeve Aldric ends in pane wA:p1, leaving its trail there
+pane_trail() {
+  fresh_home "$1"
+  reeve old Aldric "$NOW" "$P"
+  printf 'office=scout\nbackend=stub\ndispatched=2026-12-25T10:00:00\nsession=old\nreeve=Aldric\n' > "$REEVE_HOME/state/e1.meta"
+  mkdir -p "$REEVE_HOME/errands/e1"; printf 'working: started\n' > "$REEVE_HOME/errands/e1/status"
+  hook SessionEnd old "$SCRATCH/t.jsonl" prompt_input_exit | env $H "$END"
+}
+
+echo '--- 1. a pane trail inside the window ---'
+pane_trail home1
+ck_has '1 the trail is keyed by pane' "$(cat "$REEVE_HOME/state/trails/"*)" "key=pane $P"
+OUT=$(hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '1 offered as auto' "$(sys_of "$OUT")" "$AUTO_LINE"
+C=$(ctx_of "$OUT")
+ck_has '1 ... the context says the first message resumes it' "$C" "the liege's first message here resumes it, whatever it says, unless it is fresh"
+ck_has '1 ... and to answer the message itself' "$C" 'answer the message itself as the reeve'
+ck_eq '1 ... recorded auto' "$(offer_of new)" 'old offered
+auto'
+ck_eq '1 ... nothing taken' "$(cat "$REEVE_HOME/state/sessions/new/name" 2>/dev/null)" ''
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_has '1 first prompt "hi": routed' "$OUT" 'Reeve auto-resume: this is the liege'"'"'s first message in this session'
+ck_has '1 ... to --resume here' "$OUT" "$ROOT/bin/reeve-session-start --resume $SCRATCH/work"
+ck_has '1 ... naming the reeve' "$OUT" 'reeve Aldric (session old), the last session to end in this place'
+ck_has '1 ... then answer the message, never drop it' "$OUT" "Then answer the liege's message itself, as reeve Aldric"
+ck_not '1 ... no alive caveat' "$OUT" 'still reads alive'
+ck_eq '1 ... the auto line taken, the offer kept' "$(offer_of new)" 'old offered'
+ck_eq '1 ... nothing taken yet' "$(ls "$REEVE_HOME/state/sessions/old/successor" 2>/dev/null)" ''
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_eq '1 second prompt "hi": not routed' "$OUT" ''
+OUT=$(prompt new resume | env $H "$ROUTE" 2>&1)
+ck_has '1 second prompt "resume": routed by the phrase, as before' "$OUT" 'Reeve resume: the liege'"'"'s "resume" here means reeve Aldric'
+OUT=$(REEVE_SESSION=new env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '1 --resume: taken' "$RC" 0
+ck_has '1 ... as Aldric' "$OUT" 'Name: Aldric, claimed'
+ck_eq '1 ... its errand adopted' "$(sed -n 's/^session=//p' "$REEVE_HOME/state/e1.meta")" new
+
+# Any first message, whatever it holds, a resume phrase among them.
+i=0
+for p in 'what is open?' 'resume' 'please look at "the build"' 'carry on'; do
+  i=$((i + 1)); pane_trail "home1b$i"
+  hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+  OUT=$(prompt new "$p" | env $H "$ROUTE" 2>&1)
+  ck_has "1 first prompt [$p]: routed" "$OUT" 'Reeve auto-resume:'
+done
+
+echo '--- 2. fresh ---'
+i=0
+for p in fresh Fresh 'FRESH!' ' fresh. '; do
+  i=$((i + 1)); pane_trail "home2$i"
+  hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+  OUT=$(prompt new "$p" | env $H "$ROUTE" 2>&1)
+  ck_has "2 [$p]: declined" "$OUT" 'Reeve auto-resume declined'
+  ck_has "2 [$p]: ... this session is not the reeve" "$OUT" 'this session is not the reeve and reeve Aldric is not resumed in it'
+  ck_eq "2 [$p]: ... the offer withdrawn" "$(offer_of new)" 'old declined'
+done
+OUT=$(prompt new resume | env $H "$ROUTE" 2>&1)
+ck_eq '2 a later "resume": not routed' "$OUT" ''
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_eq '2 a later "hi": not routed' "$OUT" ''
+OUT=$(REEVE_SESSION=new env $H "$START" --check "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '2 --check: not routable' "$OUT|$RC" '|1'
+ck_eq '2 nothing taken' "$(cat "$REEVE_HOME/state/sessions/new/name" 2>/dev/null)" ''
+OUT=$(hook SessionStart next "$SCRATCH/n.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '2 the next session in the pane: not offered (one came between)' "$OUT" ''
+pane_trail home2b
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+OUT=$(prompt new 'fresh start please' | env $H "$ROUTE" 2>&1)
+ck_has '2 "fresh start please" is not fresh: routed' "$OUT" 'Reeve auto-resume:'
+
+echo '--- 3. the say-resume offer only ---'
+pane_trail home3a
+ended 901
+OUT=$(hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '3 past the window: the say-resume offer' "$(sys_of "$OUT")" "$SAY_LINE"
+ck_eq '3 ... recorded, no auto' "$(offer_of new)" 'old offered'
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_eq '3 ... "hi": not routed' "$OUT" ''
+OUT=$(prompt new resume | env $H "$ROUTE" 2>&1)
+ck_has '3 ... "resume": routed' "$OUT" 'Reeve resume: the liege'"'"'s "resume" here means reeve Aldric'
+pane_trail home3b
+ended 100
+printf '60\n' > "$REEVE_HOME/config/auto-resume-window"
+OUT=$(hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '3 a configured window, past it: say-resume' "$(sys_of "$OUT")" "$SAY_LINE"
+pane_trail home3c
+printf '0\n' > "$REEVE_HOME/config/auto-resume-window"
+OUT=$(hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '3 window 0: off' "$(sys_of "$OUT")" "$SAY_LINE"
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_eq '3 ... "hi": not routed' "$OUT" ''
+# A trail by directory, outside herdr.
+fresh_home home3d
+reeve old Aldric "$NOW"
+hook SessionEnd old "$SCRATCH/t.jsonl" prompt_input_exit | "$END"
+OUT=$(hook SessionStart new "$SCRATCH/new.jsonl" startup | "$START" 2>&1)
+ck_eq '3 a directory trail: say-resume' "$(sys_of "$OUT")" "$SAY_LINE"
+ck_eq '3 ... no auto' "$(offer_of new)" 'old offered'
+OUT=$(prompt new hi | "$ROUTE" 2>&1)
+ck_eq '3 ... "hi": not routed' "$OUT" ''
+OUT=$(prompt new resume | "$ROUTE" 2>&1)
+ck_has '3 ... "resume": routed' "$OUT" 'Reeve resume:'
+# The same directory trail found from inside a pane: the directory fallback.
+fresh_home home3e
+reeve old Aldric "$NOW"
+hook SessionEnd old "$SCRATCH/t.jsonl" prompt_input_exit | "$END"
+OUT=$(hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '3 the directory fallback inside a pane: say-resume' "$(sys_of "$OUT")" "$SAY_LINE"
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_eq '3 ... "hi": not routed' "$OUT" ''
+
+echo '--- 4. a pane last reeve with no trail ---'
+fresh_home home4a
+printf '30\n' > "$REEVE_HOME/config/session-stale"
+reeve crashed Aldric $((NOW - 120)) "$P"
+OUT=$(hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '4 gone quiet 120s ago: offered as auto' "$(sys_of "$OUT")" "$AUTO_LINE"
+OUT=$(prompt new 'morning' | env $H "$ROUTE" 2>&1)
+ck_has '4 ... "morning": routed' "$OUT" 'reeve Aldric (session crashed), the last reeve in this pane, and it left no trail'
+OUT=$(REEVE_SESSION=new env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '4 ... --resume: taken' "$RC" 0
+# Still alive by its heartbeat: routed, and --resume refuses, unchanged.
+fresh_home home4b
+reeve crashed Aldric $((NOW - 60)) "$P"
+OUT=$(hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '4 alive: offered as auto, saying so' "$(sys_of "$OUT")" 'Aldric was here: your first message resumes it, once its old session is gone (it still reads alive). Say fresh to start plain.'
+ck_eq '4 ... recorded' "$(offer_of new)" 'crashed alive-offered
+auto'
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_has '4 ... "hi": routed' "$OUT" 'Reeve auto-resume:'
+ck_has '4 ... with the caveat' "$OUT" 'Its old session still reads alive: --resume refuses until it is gone'
+ck_has '4 ... and to answer meanwhile' "$OUT" "Answer the liege's message as this plain session meanwhile"
+OUT=$(REEVE_SESSION=new env $H "$START" --resume "$SCRATCH/work" 2>&1); RC=$?
+ck_eq '4 ... --resume refused' "$RC" 1
+ck_has '4 ... said' "$OUT" 'is still alive by its heartbeat'
+ck_eq '4 ... no name claimed' "$(cat "$REEVE_HOME/state/sessions/new/name" 2>/dev/null)" ''
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_eq '4 ... a second "hi": not routed' "$OUT" ''
+OUT=$(prompt new resume | env $H "$ROUTE" 2>&1)
+ck_has '4 ... a later "resume": routed by the phrase' "$OUT" 'Reeve resume:'
+
+echo '--- 5. never auto ---'
+pane_trail home5a
+OUT=$(hook SessionStart new "$SCRATCH/new.jsonl" startup | REEVE_HAND=1 env $H "$START" 2>&1)
+ck_eq '5 a hand: no offer' "$OUT|$(offer_of new)" '|'
+mkdir -p "$REEVE_HOME/state/sessions/new"
+printf 'old offered\nauto\n' > "$REEVE_HOME/state/sessions/new/offer"
+OUT=$(prompt new hi | REEVE_HAND=1 env $H "$ROUTE" 2>&1)
+ck_eq '5 a hand: never routed' "$OUT" ''
+ck_eq '5 ... the auto line left alone' "$(offer_of new)" 'old offered
+auto'
+# A session already holding a name.
+pane_trail home5b
+reeve new Bran "$NOW"
+OUT=$(hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
+ck_eq '5 a session already holding a name: no auto' "$(offer_of new)" 'old offered'
+printf 'old offered\nauto\n' > "$REEVE_HOME/state/sessions/new/offer"
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_eq '5 ... already the reeve at its first prompt: not routed' "$OUT" ''
+ck_eq '5 ... the auto line taken' "$(offer_of new)" 'old offered'
+# A phrase naming another reeve.
+pane_trail home5c
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+OUT=$(prompt new 'continue Bran' | env $H "$ROUTE" 2>&1)
+ck_eq '5 "continue Bran" in Aldric'"'"'s pane: not routed' "$OUT" ''
+ck_eq '5 ... the auto line taken' "$(offer_of new)" 'old offered'
+pane_trail home5c2
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+OUT=$(prompt new "let's continue Aldric" | env $H "$ROUTE" 2>&1)
+ck_has "5 \"let's continue Aldric\": routed" "$OUT" 'Reeve auto-resume:'
+# The window is measured at the start: a slow first message still resumes.
+pane_trail home5d
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+printf '1\n' > "$REEVE_HOME/config/auto-resume-window"
+ended 600
+OUT=$(prompt new hi | env $H "$ROUTE" 2>&1)
+ck_has '5 measured at the start, not the prompt: routed' "$OUT" 'Reeve auto-resume:'
+# Two copies of the route on one prompt (the plugin's and the clone's).
+pane_trail home5e
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+in=$(prompt new hi)
+( printf '%s' "$in" | env $H "$ROUTE" > "$SCRATCH/r1" 2>&1 ) & ( printf '%s' "$in" | env $H "$ROUTE" > "$SCRATCH/r2" 2>&1 ) & wait
+ck_eq '5 two copies: one note' "$(cat "$SCRATCH/r1" "$SCRATCH/r2" | grep -c 'Reeve auto-resume:')" 1
+ck_eq '5 ... the offer kept, the auto line gone' "$(offer_of new)" 'old offered'
+ck_eq '5 ... no leftovers' "$(ls "$REEVE_HOME/state/sessions/new" | grep -c 'offer\.')" 0
+# A session with no offer, a prompt that is no phrase: nothing written.
+pane_trail home5f
+before=$(find "$REEVE_HOME" | sort)
+OUT=$(prompt stranger hi | env $H "$ROUTE" 2>&1); RC=$?
+ck_eq '5 no offer on record: nothing, exit 0' "$OUT|$RC" '|0'
+ck_eq '5 ... nothing written' "$(find "$REEVE_HOME" | sort)" "$before"
+
+printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]

@@ -8,7 +8,8 @@
 #   bin/reeve-session-start < <SessionStart hook input JSON>
 # By the session the offer below went to, once the liege says resume:
 #   bin/reeve-session-start --resume [<dir>]   take the trail here, print it all
-# By bin/reeve-resume-route, on a bare "resume", never by hand:
+# By bin/reeve-resume-route, on a bare "resume" or an auto-resume's first
+# prompt, never by hand:
 #   bin/reeve-session-start --check [<dir>]    "<old sid> <name> <kind>" when
 #       this session's own start offered that reeve and every guard below still
 #       passes, <kind> trail, pane, or pane-alive for a pane reeve that still
@@ -41,7 +42,8 @@
 # the same reeve since it ended (the previous session here was not a reeve).
 # <state> is `withheld` until an offer is made, then `offered`; while the pane
 # reeve still reads alive, `alive` until an offer is made, then
-# `alive-offered`. Those two count as a session in between only once that
+# `alive-offered`; `declined` once the liege's first message turned an
+# auto-resume down (`fresh`, bin/reeve-resume-route), never routable again. Those two count as a session in between only once that
 # session's own heartbeat (seen) is past the old reeve's last one plus
 # config/session-stale: until then it may have been the reeve's own restart,
 # or nested in it, and after that it outlived the reeve, with an offer it
@@ -59,6 +61,14 @@
 #            one line on screen, `<Name> was here, say resume to pick up`.
 #            Nothing is taken, claimed or adopted until the liege says resume
 #            and --resume runs. The offer note is the only thing injected.
+#            Auto-resume: in the same pane (its trail keyed by pane, or its
+#            last reeve's own record, never the directory fallback), inside
+#            config/auto-resume-window (default 900s, 0 off) of the end,
+#            measured at this start, the offer says `your first message
+#            resumes it. Say fresh to start plain`, and records `auto` as the
+#            offer's second line. bin/reeve-resume-route then routes the first
+#            prompt, whatever it says but `fresh`, to --resume, and only the
+#            first. Never for a session already holding a name.
 #
 # A trail is void once its session is seen after it ended, its heartbeat newer
 # than ended plus config/resume-slack (default 60s): it came back, by a resume,
@@ -508,11 +518,14 @@ pred_here() {
   return 0
 }
 
-# offer_mark <old> offered|withheld|alive|alive-offered   this session's start
-# found reeve <old> last here, and offered it or not. Never fails the hook.
+# offer_mark <old> offered|withheld|alive|alive-offered [auto]   this session's
+# start found reeve <old> last here, and offered it or not; `auto`, a second
+# line, when its first prompt resumes it (bin/reeve-resume-route). Never fails
+# the hook.
 offer_mark() {
   local d; d=$(session_dir "$sid")
-  { mkdir -p "$d" && printf '%s %s\n' "$1" "$2" > "$d/offer.$$" && mv -f "$d/offer.$$" "$d/offer"; } 2>/dev/null \
+  { mkdir -p "$d" && { printf '%s %s\n' "$1" "$2"; [ -z "${3:-}" ] || printf '%s\n' "$3"; } > "$d/offer.$$" \
+      && mv -f "$d/offer.$$" "$d/offer"; } 2>/dev/null \
     || { rm -f "$d/offer.$$"; log "could not record the offer of $1"; }
   return 0
 }
@@ -870,6 +883,17 @@ fi
 
 # After anything but /clear, the next session here may be anybody's: offer.
 if [ "$offer" = yes ]; then
+  # Auto-resume: the liege's first message in this session resumes the reeve,
+  # whatever it says but `fresh`, when this is the same pane (a pane's trail,
+  # or its last reeve's own record, never the directory fallback) and the
+  # reeve ended inside config/auto-resume-window, measured now, at the restart.
+  # 0 turns it off. A session already holding a name is not offered it.
+  auto=''
+  aw=$(num "$(config_get auto-resume-window 900)" 900)
+  if [ "$aw" -gt 0 ] && [ "$ended" -gt 0 ] && [ "$age" -le "$aw" ] && [ -z "$(session_name "$sid")" ]; then
+    if [ -z "$f" ]; then auto=auto
+    else case $(tget key "$f") in "pane "*) auto=auto ;; esac; fi
+  fi
   line="$name was here, say resume to pick up."
   if [ -n "$f" ]; then
     ctx="Reeve offer: reeve $name's session $old ended in this place ($reason, $when)."
@@ -879,11 +903,20 @@ if [ "$offer" = yes ]; then
   else
     ctx="Reeve offer: reeve $name's session $old was the last reeve in this pane, last seen $when, and left no trail when it ended."
   fi
-  ctx="$ctx Nothing was taken, and this session is not the reeve. Only if the liege says resume, run $BIN/reeve-session-start --resume $(printf '%q' "$cwd") and follow what it prints, not any other handoff or resume skill. Otherwise leave it alone."
-  if [ "$oalive" = yes ]; then offer_mark "$old" alive-offered; else offer_mark "$old" offered; fi
+  if [ -n "$auto" ]; then
+    if [ "$oalive" = yes ]; then
+      line="$name was here: your first message resumes it, once its old session is gone (it still reads alive). Say fresh to start plain."
+    else
+      line="$name was here: your first message resumes it. Say fresh to start plain."
+    fi
+    ctx="$ctx Nothing was taken yet, and this session is not the reeve yet. Auto-resume: it ended in this same pane inside config/auto-resume-window, so the liege's first message here resumes it, whatever it says, unless it is fresh. That message comes with a note saying so: then run $BIN/reeve-session-start --resume $(printf '%q' "$cwd"), follow what it prints, and answer the message itself as the reeve, not any other handoff or resume skill. If it is fresh, this session is not the reeve."
+  else
+    ctx="$ctx Nothing was taken, and this session is not the reeve. Only if the liege says resume, run $BIN/reeve-session-start --resume $(printf '%q' "$cwd") and follow what it prints, not any other handoff or resume skill. Otherwise leave it alone."
+  fi
+  if [ "$oalive" = yes ]; then offer_mark "$old" alive-offered $auto; else offer_mark "$old" offered $auto; fi
   python3 -c 'import json, sys; print(json.dumps({"systemMessage": sys.argv[1], "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": sys.argv[2]}}))' "$line" "$ctx" \
     || log 'could not write the offer'
-  log "offered $name's trail ($reason, $source)"
+  log "offered $name's trail ($reason, $source${auto:+, auto})"
   exit 0
 fi
 

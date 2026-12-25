@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A Claude Code UserPromptSubmit hook, for a reeve carried across /clear or an
-# exit. Two jobs, never blocking the prompt:
+# exit. Three jobs, never blocking the prompt:
 #
 # 1. What a /clear's start still owes this session. When the SessionStart
 #    hook's answer never arrived (it outran Claude Code's timeout) or its name
@@ -18,6 +18,17 @@
 #    or resume skill, and name the one command that carries the reeve on. A
 #    name in the prompt must be the offered reeve's.
 #
+# 3. An auto-resume. When this session's start recorded its offer as `auto`
+#    (the same pane, inside config/auto-resume-window of the reeve's end, see
+#    bin/reeve-session-start), the first prompt resumes it whatever it says,
+#    routed exactly as a phrase is, and the note says to answer that message
+#    itself once --resume has run, never to drop it. A resume phrase naming
+#    another reeve is not routed. `fresh` (alone, any case, trailing . or !)
+#    turns it down: the offer becomes `declined`, never routable again, and
+#    the note says this session is not the reeve. Only the first prompt: it
+#    takes the `auto` line whatever happens, so a later prompt is routed only
+#    by a phrase, under 2.
+#
 # Usage, from hooks/hooks.json (the plugin) and .claude/settings.json (a session
 # started inside the clone), never by hand:
 #   bin/reeve-resume-route < <UserPromptSubmit hook input JSON>
@@ -33,11 +44,14 @@
 # its old session is gone, and says so.
 #
 # Cheap for every other prompt: a hand (REEVE_HAND) exits first; then one file
-# test for carry.owed, by the session id read with no process started; then a
-# prompt that never says resume, continue, carry on or pick up exits before the
-# household library is loaded. A prompt that is not one of the phrases above,
-# or a session with no offer on record, exits having read one file name. No
-# python. Only a session with an offer on record that asks to resume runs
+# test for carry.owed, by the session id read with no process started, and one
+# for an offer, whose `auto` line only a session with an offer on record reads,
+# by the shell alone; then a prompt that never says resume, continue, carry on
+# or pick up, in a session with no auto offer, exits before the household
+# library is loaded. A prompt that is not one of the phrases above, in a
+# session with no auto offer, or a session with no offer on record, exits
+# having tested two file names. No python. Only a session with an offer on
+# record that asks to resume, or whose auto offer this first prompt takes, runs
 # --check, which may ask the backend once (pane_vacant, through
 # name_live_elsewhere) when the reeve's name is held on another pane. Prints
 # the routing note on stdout, which Claude Code adds to the turn's context.
@@ -50,9 +64,14 @@ case ${1:-} in -h|--help) . "$BIN/reeve-lib.sh"; print_help "$0"; exit 0 ;; esac
 [ -z "${REEVE_HAND:-}" ] || exit 0
 input=$(cat) || exit 0
 
-# 1. Owed: by a file test alone. The id is checked again by reeve_session.
-if [[ $input =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9._-]+)\" ]] \
-    && [ -f "${REEVE_HOME:-$HOME/.reeve}/state/sessions/${BASH_REMATCH[1]}/carry.owed" ]; then
+# The session's record, by the id read with no process started. The id is
+# checked again by reeve_session (hook_session) before anything is written.
+rd=''
+[[ $input =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9._-]+)\" ]] \
+  && rd="${REEVE_HOME:-$HOME/.reeve}/state/sessions/${BASH_REMATCH[1]}"
+
+# 1. Owed: by a file test alone.
+if [ -n "$rd" ] && [ -f "$rd/carry.owed" ]; then
   . "$BIN/reeve-lib.sh"
   sid=$(hook_session "$input")
   [ -n "$sid" ] || exit 0
@@ -60,29 +79,75 @@ if [[ $input =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9._-]+)\" ]] 
   exit 0
 fi
 
-# 2. An offer.
-case $input in
-  *[Rr][Ee][Ss][Uu][Mm][Ee]*|*[Cc][Oo][Nn][Tt][Ii][Nn][Uu][Ee]*|*[Cc][Aa][Rr][Rr][Yy]\ [Oo][Nn]*|*[Pp][Ii][Cc][Kk]\ [Uu][Pp]*) ;;
-  *) exit 0 ;;
-esac
+# 2. An auto-resume offer, its `auto` line read by the shell alone.
+auto=no
+if [ -n "$rd" ] && [ -f "$rd/offer" ]; then
+  l2=''
+  { read -r _; read -r l2; } < "$rd/offer" 2>/dev/null
+  [ "$l2" = auto ] && auto=yes
+fi
+
+# 3. An offer, asked for by a resume phrase.
+if [ "$auto" = no ]; then
+  case $input in
+    *[Rr][Ee][Ss][Uu][Mm][Ee]*|*[Cc][Oo][Nn][Tt][Ii][Nn][Uu][Ee]*|*[Cc][Aa][Rr][Rr][Yy]\ [Oo][Nn]*|*[Pp][Ii][Cc][Kk]\ [Uu][Pp]*) ;;
+    *) exit 0 ;;
+  esac
+fi
 
 . "$BIN/reeve-lib.sh"
+text=$(hook_field "$input" prompt)
+# phrase   whether the prompt is a resume phrase, with the name it says (said).
 # Lower case, without apostrophes, full stops and exclamation marks, a comma
 # a space, spaces squeezed: "Let's continue, Aldric!" reads "lets continue
-# aldric". Anything else, a question mark say, leaves it no phrase.
-p=$(hook_field "$input" prompt | tr '[:upper:]' '[:lower:]' | tr -d "'.!" | sed 's/[,[:space:]]\{1,\}/ /g; s/^ //; s/ $//')
-p=${p#lets }
-case $p in
-  resume|continue|"carry on"|"pick up") said='' ;;
-  "resume "*|"continue "*) said=${p#* } ;;
-  "carry on "*|"pick up "*) said=${p#* * } ;;
-  *) exit 0 ;;
-esac
-# One word at most after the phrase, the reeve's name.
-case $said in *' '*) exit 0 ;; esac
+# aldric". Anything else, a question mark say, leaves it no phrase. One word
+# at most after the phrase, the reeve's name.
+said=''
+phrase() {
+  local p
+  p=$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]' | tr -d "'.!" | sed 's/[,[:space:]]\{1,\}/ /g; s/^ //; s/ $//')
+  p=${p#lets }
+  case $p in
+    resume|continue|"carry on"|"pick up") said='' ;;
+    "resume "*|"continue "*) said=${p#* } ;;
+    "carry on "*|"pick up "*) said=${p#* * } ;;
+    *) return 1 ;;
+  esac
+  case $said in *' '*) return 1 ;; esac
+  return 0
+}
 sid=$(hook_session "$input")
 [ -n "$sid" ] || exit 0
-[ -f "$(session_dir "$sid")/offer" ] || exit 0
+d=$(session_dir "$sid")
+
+if [ "$auto" = yes ]; then
+  # The first prompt takes the auto line, whatever happens next: a later prompt
+  # in this session never auto-routes. Taken by a rename, which only one copy
+  # of this hook (the plugin's and the clone's) can make; the other says
+  # nothing. The first line goes back, or `declined` for `fresh`.
+  taken="$d/offer.taken.$$"
+  mv "$d/offer" "$taken" 2>/dev/null || exit 0
+  first=$(head -n 1 "$taken" 2>/dev/null)
+  old=${first%% *}
+  f=$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/[.!]*$//')
+  if [ "$f" = fresh ]; then first="$old declined"; fi
+  { printf '%s\n' "$first" > "$d/offer.$$" && mv -f "$d/offer.$$" "$d/offer"; } 2>/dev/null \
+    || { rm -f "$d/offer.$$"; hook_log resume-route "$sid" "could not put back the offer of $old"; }
+  rm -f "$taken" 2>/dev/null
+  if [ "$f" = fresh ]; then
+    name=$(session_name "$old")
+    hook_log resume-route "$sid" "auto-resume of ${name:-$old} declined: fresh"
+    printf '%s\n' "Reeve auto-resume declined: the liege's first message here is \"fresh\", so this session is not the reeve${name:+ and reeve $name is not resumed in it}. The offer is withdrawn: do not run reeve-session-start --resume, and answer the liege as a plain session."
+    exit 0
+  fi
+  # Already the reeve: nothing to resume.
+  [ -z "$(session_name "$sid")" ] || exit 0
+  # "continue Bran" in Aldric's pane asks for Bran, not Aldric.
+  phrase || said=''
+else
+  phrase || exit 0
+  [ -f "$d/offer" ] || exit 0
+fi
 cwd=$(hook_field "$input" cwd); [ -n "$cwd" ] || cwd=$PWD
 
 r=$(REEVE_SESSION=$sid "$BIN/reeve-session-start" --check "$cwd") || exit 0
@@ -102,5 +167,11 @@ case $kind in
   *) exit 0 ;;
 esac
 
-printf '%s\n' "Reeve resume: the liege's \"resume\" here means reeve $name (session $old), the last $where, offered when this session started. Run $BIN/reeve-session-start --resume $(printf '%q' "$cwd") and follow what it prints: it carries this session on as reeve $name, loading the reeve contract, claiming the name and taking its errands. Do not use a generic handoff or resume skill for this.$caveat"
+run="$BIN/reeve-session-start --resume $(printf '%q' "$cwd")"
+if [ "$auto" = yes ]; then
+  [ -z "$caveat" ] || caveat="$caveat Say resume again in this session then. Answer the liege's message as this plain session meanwhile."
+  printf '%s\n' "Reeve auto-resume: this is the liege's first message in this session, which started inside config/auto-resume-window of the end of reeve $name (session $old), the last $where, so it resumes reeve $name. First run $run and follow what it prints: it carries this session on as reeve $name, loading the reeve contract, claiming the name and taking its errands. Then answer the liege's message itself, as reeve $name: it is a message to the reeve, not only a cue to resume, so never drop it. Do not use a generic handoff or resume skill for this.$caveat"
+else
+  printf '%s\n' "Reeve resume: the liege's \"resume\" here means reeve $name (session $old), the last $where, offered when this session started. Run $run and follow what it prints: it carries this session on as reeve $name, loading the reeve contract, claiming the name and taking its errands. Do not use a generic handoff or resume skill for this.$caveat"
+fi
 exit 0

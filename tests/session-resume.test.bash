@@ -67,6 +67,9 @@ fresh_home() {
   export REEVE_HOME="$SCRATCH/$1"
   mkdir -p "$REEVE_HOME/state/sessions" "$REEVE_HOME/config"
   printf 'stub\n' > "$REEVE_HOME/config/backend"
+  # The say-resume offer, as before auto-resume: tests/auto-resume.test.bash
+  # covers the automatic one.
+  printf '0\n' > "$REEVE_HOME/config/auto-resume-window"
 }
 # reeve <sid> <name> [<pane>]: a session record holding a reeve name, seen now
 reeve() {

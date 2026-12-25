@@ -198,6 +198,20 @@ once. A bare `resume` is routed only where an offer was actually made: a start t
 and offered nothing, a live rival holding its name for one, is never routed, even once the rival is
 gone.
 
+Auto-resume shortens that for a restart in the same pane. When the trail is the pane's own (or,
+with none, the pane's last reeve's record), never the directory fallback, and the reeve ended inside
+`config/auto-resume-window` (seconds, default 900, `0` off), measured when the new session starts,
+the offer reads `<Name> was here: your first message resumes it. Say fresh to start plain.` and
+records `auto` as the offer's second line. The route then sends the first prompt, whatever it says,
+to `reeve-session-start --resume` under the same `--check` guards, its note telling the session to
+answer that message itself once resumed rather than drop it; a resume phrase naming another reeve is
+not routed. `fresh` (alone, any case, trailing `.` or `!`) turns it down: the offer becomes
+`declined`, so neither a later `resume` in that session nor the next session in the pane is routed
+to that reeve. Only the first prompt is ever auto-routed, whatever came of it: later ones route by a
+resume phrase alone, as above. A pane reeve still alive by its heartbeat is routed the same way, and
+`--resume` refuses it until that session is gone, unchanged. A hand and a session already holding a
+name are never offered it.
+
 ## The habit this is really enforcing
 
 Never hold something only in conversation that belongs in a file. If a decision matters past this
