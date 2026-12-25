@@ -909,7 +909,7 @@ harness_bins() {
 # overrides it, a pid or empty for none: what bin/reeve-session-start hands the
 # carry it detaches, which has no harness above it any more, and the tests.
 harness_pid() {
-  local p=$$ pp c b bins found='' n=0
+  local p=$$ pp c b bins found='' fb='' n=0
   if [ -n "${REEVE_HARNESS_PID+set}" ]; then
     case $REEVE_HARNESS_PID in ''|*[!0-9]*) return 0 ;; esac
     printf '%s\n' "$REEVE_HARNESS_PID"; return 0
@@ -923,8 +923,12 @@ $(ps -o ppid=,comm= -p "$p" 2>/dev/null)
 HARNESS_PS_EOF
     case $pp in ''|*[!0-9]*) break ;; esac
     b=${c##*/}
-    if [ -n "$b" ] && lines_has "$b" "$bins"; then found=$p
-    elif [ -n "$found" ]; then break
+    # Up past the first match only while the parent is that same binary: a
+    # harness another one runs directly, with no shell between, is its own.
+    if [ -z "$found" ]; then
+      [ -n "$b" ] && lines_has "$b" "$bins" && { found=$p; fb=$b; }
+    elif [ "$b" = "$fb" ]; then found=$p
+    else break
     fi
     [ "$pp" -gt 1 ] || break
     p=$pp; n=$((n + 1))

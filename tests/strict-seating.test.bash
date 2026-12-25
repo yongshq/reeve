@@ -24,6 +24,7 @@
 #   9. two reeves an older version seated together: the later one is the rival,
 #      through the earlier one's /clear and restart; one seated in its gap is not
 #  10. a harness stamp reads alike whatever the reader's zone and locale
+#  11. a harness another runs directly, no shell between, is its own
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 N="$ROOT/bin/reeve-name"
 ADOPT="$ROOT/bin/reeve-adopt"
@@ -416,6 +417,19 @@ eq "10 an older stamp still reads alive to a reader in its zone" "alive" \
    "$(TZ=Asia/Tokyo bash -c '. "$1"; harness_state s' _ "$LIB")"
 kill "$HS" 2>/dev/null; wait "$HS" 2>/dev/null
 eq "10 and gone once its harness is" "gone" "$(TZ=Asia/Tokyo bash -c '. "$1"; harness_state s' _ "$LIB")"
+
+printf '\n--- 11. a harness run directly by another is its own ---\n'
+mkdir -p "$SCRATCH/hbin"
+BASH_BIN=$(command -v bash)
+ln -s "$BASH_BIN" "$SCRATCH/hbin/claude"; ln -s "$BASH_BIN" "$SCRATCH/hbin/codex"
+# codex runs claude with no shell between; `; :` keeps it from exec'ing claude.
+out=$(LIBP="$LIB" CL="$SCRATCH/hbin/claude" "$SCRATCH/hbin/codex" -c \
+  '"$CL" -c ". \"\$LIBP\"; printf \"%s %s\\n\" \"\$(harness_pid)\" \$\$"; :')
+eq "11 claude under codex reads as claude, not codex" "${out#* }" "${out%% *}"
+# The same harness above itself is still its own helper: the outermost one.
+out=$(LIBP="$LIB" CL="$SCRATCH/hbin/claude" "$SCRATCH/hbin/claude" -c \
+  '"$CL" -c ". \"\$LIBP\"; printf \"%s %s\\n\" \"\$(harness_pid)\" \$PPID"; :')
+eq "11 claude under claude reads as the outer one" "${out#* }" "${out%% *}"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
