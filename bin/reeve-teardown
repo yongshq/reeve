@@ -590,6 +590,15 @@ ERRAND_LOCK=$(lock_acquire "errand-$id" 15) || exit 4
 trap 'lock_release "$ERRAND_LOCK"' EXIT
 
 run() { if [ "$dry" = yes ]; then printf '  would run: %s\n' "$*"; else "$@"; fi; }
+# close_endpoint <endpoint>   kill the hand's session there. rc 1, said, when
+# it would not close: the session may still run, so the caller keeps that
+# endpoint in the record rather than clearing it over a live tab.
+close_endpoint() {
+  run "$BIN/reeve-backend" call kill "$1" --backend "$backend" && return 0
+  warn "could not close the endpoint $1, so the record keeps it"
+  return 1
+}
+kept_target=''; kept_launching=''
 dismiss=no; dismissed=no; gone=no
 # Set by require_base when base= did not resolve and the default branch was
 # asked alone, so every refusal after that point says the base was missing
@@ -682,21 +691,31 @@ endpoint_check() { # endpoint_check <endpoint>: refuse while a hand works there
 # because the status file and any report are already on disk. Doing this after
 # the landed-work checks meant a mason with an unlanded branch kept its session
 # alive forever, which is the opposite of cleaning up.
+#
+# A kill that fails frees nothing: the session may still be running on the
+# server, so the record keeps its endpoint and nothing says it was freed. The
+# backend says why on stderr (a hall reeve with no socket named, for one).
+# Clearing target= there left a live tab that nothing recorded.
+unfreed=''
 if [ "$dismiss" = yes ] && [ -n "$target" ]; then
   info "dismissing the hand's session, it reported $reported"
-  run "$BIN/reeve-backend" call kill "$target" --backend "$backend" \
-    || warn "could not close the endpoint $target, continuing"
-  [ "$dry" = yes ] || meta_set "$id" target ''
-  dismissed=yes
-  target=''
+  if close_endpoint "$target"; then
+    [ "$dry" = yes ] || meta_set "$id" target ''
+    dismissed=yes
+    target=''
+  else
+    unfreed="$target"
+  fi
 fi
 if [ "$dismiss" = yes ] && [ -n "$launching" ]; then
   info "dismissing the hand's session at $launching, it reported $reported"
-  run "$BIN/reeve-backend" call kill "$launching" --backend "$backend" \
-    || warn "could not close the endpoint $launching, continuing"
-  [ "$dry" = yes ] || meta_set "$id" launching ''
-  dismissed=yes
-  launching=''
+  if close_endpoint "$launching"; then
+    [ "$dry" = yes ] || meta_set "$id" launching ''
+    dismissed=yes
+    launching=''
+  else
+    unfreed="$unfreed${unfreed:+ and }$launching"
+  fi
 fi
 
 # A freed session no longer uses the shared browser, and it may have been the
@@ -706,6 +725,10 @@ fi
 { [ "$dismissed" = yes ] || [ "$gone" = yes ]; } && [ "$dry" = no ] && browser_shared_release
 
 if [ "$dismiss_only" = yes ]; then
+  if [ -n "$unfreed" ]; then
+    warn "session not freed: could not close $unfreed. The record keeps it, and the copy and branch are untouched."
+    exit 1
+  fi
   [ "$dismissed" = yes ] && info "session freed. The copy and branch are untouched." \
                          || info "nothing to dismiss"
   exit 0
@@ -1199,10 +1222,8 @@ if [ "$drop_proven" = yes ]; then
       || refuse "the copy at $wt is at ${head_now:-no readable HEAD}, not on the tip of $br the" \
                 "proof covered ($PL_SHA), so removing it could lose what the proof never saw."
   fi
-  [ -z "$target" ] || run "$BIN/reeve-backend" call kill "$target" --backend "$backend" \
-    || warn "could not close the endpoint $target, continuing"
-  [ -z "$launching" ] || run "$BIN/reeve-backend" call kill "$launching" --backend "$backend" \
-    || warn "could not close the endpoint $launching, continuing"
+  [ -z "$target" ] || close_endpoint "$target" || kept_target=yes
+  [ -z "$launching" ] || close_endpoint "$launching" || kept_launching=yes
   if [ -n "$own_copy" ]; then
     run git -C "$repo" worktree remove "$wt" || refuse "git refused to remove the worktree at $wt." \
       "That refusal is the safety net. Do not add --force; find out what git objected to."
@@ -1215,8 +1236,8 @@ if [ "$drop_proven" = yes ]; then
   delete_proven "$ph" "$br" || refuse "the copy is removed, but the branch was not deleted:" \
                                       "${PL_VERDICT:-see above}"
   meta_set "$id" tornDown "$(date +%Y-%m-%dT%H:%M:%S)"
-  meta_set "$id" target ''
-  [ -z "$launching" ] || meta_set "$id" launching ''
+  [ -n "$kept_target" ] || meta_set "$id" target ''
+  [ -z "$launching" ] || [ -n "$kept_launching" ] || meta_set "$id" launching ''
   browser_shared_release
   info "torn down $id"
   [ -f "$(report_file "$id")" ] && info "  report kept: $(report_file "$id")"
@@ -1377,12 +1398,8 @@ if [ "$drop_branch" = no ] && [ -n "$br" ] && branch_owned "$id" \
 fi
 
 # --- removal ---------------------------------------------------------------
-if [ -n "$target" ]; then
-  run "$BIN/reeve-backend" call kill "$target" --backend "$backend" || warn "could not close the endpoint $target, continuing"
-fi
-if [ -n "$launching" ]; then
-  run "$BIN/reeve-backend" call kill "$launching" --backend "$backend" || warn "could not close the endpoint $launching, continuing"
-fi
+[ -z "$target" ] || close_endpoint "$target" || kept_target=yes
+[ -z "$launching" ] || close_endpoint "$launching" || kept_launching=yes
 # The check above and this removal are two decisions that want different answers
 # to the same question, asked at different times, so they are deliberately not
 # folded into one shared condition. What they must not do is derive that answer
@@ -1451,8 +1468,8 @@ fi
 
 if [ "$dry" = yes ]; then info "dry run, nothing changed"; exit 0; fi
 meta_set "$id" tornDown "$(date +%Y-%m-%dT%H:%M:%S)"
-meta_set "$id" target ''
-[ -z "$launching" ] || meta_set "$id" launching ''
+[ -n "$kept_target" ] || meta_set "$id" target ''
+[ -z "$launching" ] || [ -n "$kept_launching" ] || meta_set "$id" launching ''
 browser_shared_release
 info "torn down $id"
 [ -f "$(report_file "$id")" ] && info "  report kept: $(report_file "$id")"

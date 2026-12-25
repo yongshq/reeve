@@ -1577,9 +1577,12 @@ group_names() {
 # reeve_group <bin> <backend> <name>   ensure this session's group, store and
 # print its id. rc 1 with nothing printed when there is no session, no name, or
 # the backend has no ensure_group or it failed; the caller says so and carries
-# on. The backend's own refusal is not repeated, so the caller's note is the
-# one; its notes on a group that worked, such as passing over a workspace
-# another reeve holds, are.
+# on. The backend's own reason goes to stderr first, so the caller's note says
+# why: dispatch's "gave <Name> no group" read alone when a socket refusal was
+# dropped here. Not in REEVE_GROUP_NO_CREATE mode, reeve-name's, where the
+# backend's "none is made here" is the caller's own note again. Its notes on a
+# group that worked, such as passing over a workspace another reeve holds, are
+# repeated too.
 #
 # The backend is handed this session's kept id, else the one its name kept, and
 # every id another live reeve holds, which it never relabels or reuses. Under a
@@ -1602,7 +1605,10 @@ reeve_group() {
 '; REEVE_GROUP_KEEP=$keep REEVE_GROUP_NAMES=$(group_names "$s" "$b" "$n" "$known") \
      "$bin/reeve-backend" call ensure_group "$n" "$known" $held --backend "$b" 2>"$err"); rc=$?
   g=$(printf '%s\n' "$g" | head -n 1)
-  if [ "$rc" -ne 0 ] || [ -z "$g" ]; then rm -f "$err"; lock_release "$lk"; return 1; fi
+  if [ "$rc" -ne 0 ] || [ -z "$g" ]; then
+    [ -n "${REEVE_GROUP_NO_CREATE:-}" ] || cat "$err" >&2
+    rm -f "$err"; lock_release "$lk"; return 1
+  fi
   cat "$err" >&2; rm -f "$err"
   if [ "$g" != "$(group_known "$s" "$b")" ]; then
     f=$(group_file "$s" "$b")

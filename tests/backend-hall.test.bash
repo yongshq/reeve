@@ -64,6 +64,7 @@ chmod +x "$FAKE/herdr"
 # already_open. STUB_REFUSE the create calls refused with a reason.
 # STUB_SLOW_HELP a usage written in several writes with pauses between, as
 # hall's own is, so a reader that quits at the match breaks the next write.
+# STUB_EXPLAIN the `agent explain` document, which is refused when unset.
 cat > "$FAKE/hall" <<'HALL'
 #!/usr/bin/env bash
 printf '%s |sock=%s|ses=%s|cli=%s\n' "$*" "${HALL_SOCKET_PATH-}" "${HALL_SESSION-}" "${HALL_CLIENT_SOCKET_PATH-}" >> "$STUB_LOG"
@@ -122,6 +123,9 @@ case "$1 $2" in
     printf '{"error":{"code":"pane_not_found"}}\n' >&2; exit 1 ;;
   'pane process-info')
     printf '{"result":{"process_info":{"foreground_processes":[{"name":"%s"}]}}}\n' "${STUB_FG:-zsh}" ;;
+  'agent explain')
+    [ -n "${STUB_EXPLAIN:-}" ] || exit 1
+    printf '%s\n' "$STUB_EXPLAIN" ;;
   'workspace rename'|'workspace close'|'tab rename'|'tab close'|'pane close'|'pane run'|'pane send-keys')
     printf '{"result":{"type":"ok"}}\n' ;;
   *) exit 1 ;;
@@ -479,8 +483,29 @@ eq  "13 and records no group"                               "$(ls "$GH/state/ses
 out=$(h ensure_group Aldric 2>"$SCRATCH/err"); rc=$?
 eq  "13 no socket named: ensure_group makes nothing"        "$rc:$out:$(changed)" "1::"
 has "13 saying why"                                         "$(cat "$SCRATCH/err")" "hall: workspace create refused: it changes the server and no socket is named"
-h kill 'w5|w5:p1' 2>/dev/null; rc=$?
+h kill 'w5|w5:p1' 2>"$SCRATCH/err"; rc=$?
 eq  "13 kill closes nothing on the default session"         "$rc:$(changed)" '1:'
+has "13 and says why, for teardown to repeat"               "$(cat "$SCRATCH/err")" "hall: workspace close refused: it changes the server and no socket is named"
+h kill 'w7|w7:p9|w7:t9' 2>"$SCRATCH/err"; rc=$?
+eq  "13 nor a nested hand's tab"                            "$rc:$(changed)" '1:'
+has "13 saying so for the tab"                              "$(cat "$SCRATCH/err")" "hall: tab close refused"
+REEVE_HALL_SOCKET=$STUB_SOCK STUB_TABS='w7:t9' h kill 'w7|w7:p9|w7:t9'; rc=$?
+has "13 with a socket named, kill closes the tab"           "$rc:$(changed)" "0:tab close w7:t9 |sock=$STUB_SOCK"
+# deny: Escape at a dialog. The key changes the server, so a socket pinned for
+# it is a named one or none: the default session never gets the key.
+STUB_PANES='w7:p9' STUB_EXPLAIN='{"state":"blocked"}' h dismiss_dialog 'w7|w7:p9' 2>"$SCRATCH/err"; rc=$?
+eq  "13 deny sends no key to the default session"           "$rc:$(changed)" '1:'
+has "13 saying why"                                         "$(cat "$SCRATCH/err")" "hall: pane send-keys refused: it changes the server and no socket is named"
+nas "13 and reads nothing first"                            "$(calls)" "agent explain"
+STUB_PANES='w7:p9' STUB_EXPLAIN='{"state":"blocked"}' REEVE_HALL_SOCKET=$STUB_SOCK h dismiss_dialog 'w7|w7:p9'; rc=$?
+has "13 with a socket named, deny sends Escape there"       "$rc:$(changed)" "0:pane send-keys w7:p9 esc |sock=$STUB_SOCK"
+STUB_PANES='w7:p9' STUB_EXPLAIN='{"state":"blocked"}' HALL_SOCKET_PATH=$STUB_SOCK h dismiss_dialog 'w7|w7:p9'; rc=$?
+has "13 and inside a hall pane, on its own socket"          "$rc:$(changed)" "0:pane send-keys w7:p9 esc |sock=$STUB_SOCK"
+# doctor and reeve-backend list print describe: ok there is not "will dispatch".
+has "13 describe says a change will refuse"                 "$(h describe)" "no socket named, so dispatch, kill, relabel and deny will refuse: set REEVE_HALL_SOCKET"
+has "13 as reeve-backend list prints it"                    "$("$ROOT/bin/reeve-backend" list 2>/dev/null | grep '^hall')" "no socket named, so dispatch"
+nas "13 not with REEVE_HALL_SOCKET"                         "$(REEVE_HALL_SOCKET=$STUB_SOCK h describe)" "no socket named"
+nas "13 nor inside a hall pane"                             "$(HALL_SOCKET_PATH=$STUB_SOCK h describe)" "no socket named"
 h relabel 'w7|w7:p9|w7:t9' "Scout of Percy" 2>"$SCRATCH/err"; rc=$?
 eq  "13 nor does relabel rename anything"                   "$rc:$(changed)" '1:'
 has "13 and says how to name a server"                      "$(cat "$SCRATCH/err")" "set REEVE_HALL_SOCKET"

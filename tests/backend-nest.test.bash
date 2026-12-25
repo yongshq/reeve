@@ -223,7 +223,7 @@ cp -R "$ROOT/offices" "$STUB/offices"
 cat > "$STUB/backends/nest.sh" <<'ADAPTER'
 reeve_backend_nest_available()       { return 0; }
 reeve_backend_nest_describe()        { printf 'nest backend\n'; }
-reeve_backend_nest_ensure_group()    { printf 'ensure_group %s\n' "$*" >> "$STUB_LOG"; printf 'grp1\n'; }
+reeve_backend_nest_ensure_group()    { printf 'ensure_group %s\n' "$*" >> "$STUB_LOG"; [ -z "${STUB_GROUP_FAIL:-}" ] || { echo "nest: workspace create refused: no socket named" >&2; return 1; }; printf 'grp1\n'; }
 reeve_backend_nest_create_endpoint() { printf 'create_endpoint %s\n' "$#:${3:-}" >> "$STUB_LOG"; printf 'nest:1\n'; }
 reeve_backend_nest_launch()          { return 0; }
 ADAPTER
@@ -260,6 +260,12 @@ eq  "8 a backend with no ensure_group still dispatches"      "$RC" 0
 has "8 opening the hand as before, with no group"            "$(calls)" "create_endpoint 2:"
 has "8 and says so once"                                     "$OUT" "gave Escanor no group"
 eq  "8 the note is said once"                                "$(printf '%s\n' "$OUT" | grep -c 'no group')" 1
+
+STUB_GROUP_FAIL=1 go refused nest
+eq  "8 a group the backend refuses still dispatches"         "$RC" 0
+has "8 its note says no group"                               "$OUT" "gave Escanor no group"
+has "8 after the backend's reason"                           "$OUT" "nest: workspace create refused: no socket named"
+eq  "8 said once"                                            "$(printf '%s\n' "$OUT" | grep -c 'workspace create refused')" 1
 
 go four nest --dry-run
 has "8 a dry run prints the ensure_group it would run"       "$OUT" "would run: reeve-backend call ensure_group Escanor \"grp1\" --backend nest"

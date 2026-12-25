@@ -2,6 +2,13 @@
 # Run every test. Colocated with the code they cover, as the repo convention.
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 fail=0
+# The scrub refuses the live home, so a run with no throwaway REEVE_HOME gets
+# one made here, and says where, rather than every suite refusing.
+if ! "$ROOT/bin/reeve-scrub-env" true 2>/dev/null; then
+  REEVE_HOME=$(mktemp -d) || { printf 'could not make a throwaway REEVE_HOME\n' >&2; exit 1; }
+  export REEVE_HOME
+  printf 'REEVE_HOME was unset or the live home, so this run uses %s\n' "$REEVE_HOME"
+fi
 # Each suite through the scrub, so none inherits the pane it was started from:
 # a hall or herdr pane's server, or a reeve's session. A suite that needs one
 # sets its own.

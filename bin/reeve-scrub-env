@@ -6,6 +6,7 @@
 # Usage:
 #   reeve-scrub-env <cmd> [args...]
 #   reeve-scrub-env env REEVE_HOME="$tmp/home" HALL_BIN_PATH="$stub" bin/reeve-name
+#   REEVE_HOME="$tmp/home" reeve-scrub-env bash tests/run-all.bash
 #
 # Unset: every HALL_* and HERDR_* variable, REEVE_HALL_* and REEVE_HERDR_*
 # (which name a server too), REEVE_BACKEND, REEVE_SESSION, REEVE_NAME,
@@ -13,18 +14,61 @@
 # its exit status is the command's. Anything the run needs, a stub binary, a
 # throwaway REEVE_HOME, goes back in after it, through `env`, as above.
 #
+# Refuses, rc 2 and nothing run, unless the command gets a throwaway
+# REEVE_HOME: one set before the scrub, or put back after it as a leading
+# REEVE_HOME= of `env`. Unset means the live default, ~/.reeve, and so does
+# any path that resolves to it: the run would read and write the live names,
+# groups and errands of the reeves on this machine.
+#
 # Why: a hand's repro stripped some of hall's variables and kept HERDR_ENV,
 # REEVE_BACKEND and HALL_BIN_PATH, and the household's naming code reached the
 # liege's live hall and made two workspaces there. Stripping by hand misses
 # one; this strips them all.
 #
-# Exit: the command's, or 2 with no command.
+# Exit: the command's, or 2 with no command or no throwaway REEVE_HOME.
 
 case ${1:-} in
   -h|--help)
     awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
   '') printf 'reeve: usage: reeve-scrub-env <cmd> [args...]\n' >&2; exit 2 ;;
 esac
+
+# The REEVE_HOME the command will see: this one, unless a leading `env` sets
+# or unsets it. Only env's plain forms are read; any other option ends the
+# scan, which leaves the answer as it stood.
+home=${REEVE_HOME-}; home_set=${REEVE_HOME+set}
+if [ "$1" = env ]; then
+  skip=''
+  for a in "${@:2}"; do
+    if [ -n "$skip" ]; then
+      [ "$a" = REEVE_HOME ] && { home=''; home_set=''; }
+      skip=''; continue
+    fi
+    case $a in
+      REEVE_HOME=*) home=${a#REEVE_HOME=}; home_set=set ;;
+      -u|--unset) skip=1 ;;
+      -i|--ignore-environment|-) home=''; home_set='' ;;
+      -*) break ;;
+      *=*) ;;
+      *) break ;;
+    esac
+  done
+fi
+# _real <dir>   its physical path when it exists, else as given, less a
+# trailing slash.
+_real() {
+  local d=$1
+  if [ -d "$d" ]; then (cd -P "$d" 2>/dev/null && pwd -P) || printf '%s\n' "$d"
+  else d=${d%/}; printf '%s\n' "${d:-/}"; fi
+}
+if [ -z "$home_set" ] || [ -z "$home" ]; then
+  printf 'reeve: reeve-scrub-env refused: REEVE_HOME is not set, so the run would use the live home %s/.reeve. set REEVE_HOME to a throwaway directory, such as $(mktemp -d)\n' "${HOME:-}" >&2
+  exit 2
+fi
+if [ "$(_real "$home")" = "$(_real "${HOME:-}/.reeve")" ]; then
+  printf 'reeve: reeve-scrub-env refused: REEVE_HOME %s is the live home %s/.reeve. set REEVE_HOME to a throwaway directory, such as $(mktemp -d)\n' "$home" "${HOME:-}" >&2
+  exit 2
+fi
 
 while IFS= read -r v; do
   case $v in

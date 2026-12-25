@@ -235,8 +235,14 @@ reeve_backend_hall_available() {
 }
 
 reeve_backend_hall_describe() {
-  local b; b=$(_hb) || b=''
-  printf 'hall %s (session %s)\n' "$([ -n "$b" ] && "$b" --version 2>/dev/null | awk '{print $NF}')" "$(_h_place)"
+  # A server found only as the default session answers reads, and available
+  # says ok, but every call that changes it refuses (_h_sock_for). Said here,
+  # on the line reeve-backend list and reeve-doctor print, so ok is not read as
+  # "dispatch will work".
+  local b note=''; b=$(_hb) || b=''
+  [ -n "${REEVE_HALL_SOCKET:-}${HALL_SOCKET_PATH:-}" ] \
+    || note='; no socket named, so dispatch, kill, relabel and deny will refuse: set REEVE_HALL_SOCKET, or run inside a hall pane'
+  printf 'hall %s (session %s)%s\n' "$([ -n "$b" ] && "$b" --version 2>/dev/null | awk '{print $NF}')" "$(_h_place)" "$note"
 }
 
 # Optional. The name of the session this backend talks to, for the listing,
@@ -488,9 +494,11 @@ reeve_backend_hall_dismiss_dialog() {
   # Optional. Escape, never Enter, never a typed answer: either could be Allow.
   # The screen is read once more just before the key, and the key goes only if
   # it still reads waiting: rc 3, nothing sent, if not. The server is resolved
-  # once, up front, so from that read to the key is one hall spawn.
+  # once, up front, so from that read to the key is one hall spawn, and it is
+  # the key's server: a named socket or a refusal, never the default session,
+  # which pinned here would carry the key past the guard in _h_sock_for.
   local pane a sock
-  sock=$(_h_sock)
+  sock=$(_h_sock_for pane send-keys) || return 1
   local REEVE_HALL_SOCKET=$sock
   pane=$(_h_pane "$1")
   _h_verified "$1" || { _h_refuse "$1"; return 1; }
@@ -619,6 +627,12 @@ reeve_backend_hall_wait_change() {
 reeve_backend_hall_kill() {
   local target=$1 ws tab
   tab=$(_h_tab "$target")
+  ws=$(_h_ws "$target")
+  # Asked once, up front, and said: the closes below drop hall's stderr, which
+  # swallowed this refusal and left the caller nothing to say why.
+  if [ -n "$tab" ]; then _h_sock_for tab close >/dev/null || return 1
+  elif [ -n "$ws" ]; then _h_sock_for workspace close >/dev/null || return 1
+  else _h_sock_for pane close >/dev/null || return 1; fi
   _h_verified "$target" || { _h_refuse "$target"; return 1; }
   # A three field target closes its own tab, else its own pane, and NEVER the
   # workspace, which is its reeve's. Load bearing.
@@ -627,7 +641,6 @@ reeve_backend_hall_kill() {
     _h pane close "$(_h_pane "$target")" >/dev/null 2>&1
     return
   fi
-  ws=$(_h_ws "$target")
   # A workspace create_endpoint made is closed whole. Never by label.
   if [ -n "$ws" ]; then
     _h workspace close "$ws" >/dev/null 2>&1 && return 0

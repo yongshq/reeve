@@ -2,16 +2,25 @@
 # bin/reeve-scrub-env: the one scrub an ad hoc run of a household script goes
 # through. Every variable that names a live multiplexer server or reeve session
 # is gone in the command it runs, what the caller puts back after it stays, and
-# the command's exit status is its own. Nothing here touches a server: the
-# command run is `env` or `sh`.
+# the command's exit status is its own, and it refuses a run with no throwaway
+# REEVE_HOME. Nothing here touches a server or the real home: the command run
+# is `env`, `sh` or `true`, and the live home is a fake HOME's .reeve.
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf 'ok    %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf 'FAIL  %s\n' "$1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/        /'; }
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "got  [$2]
 want [$3]"; fi; }
+has() { if printf '%s' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1" "did not mention [$3] in: $2"; fi; }
 
 S="$ROOT/bin/reeve-scrub-env"
+# A throwaway home for every run that is not about the home, and a fake HOME
+# whose .reeve stands for the live one, so nothing here reads the real home.
+T=$(mktemp -d) && T=$(cd -P "$T" && pwd) || { printf 'FAIL  could not make a scratch directory\n'; exit 1; }
+trap 'rm -rf "${T:?}"' EXIT
+mkdir -p "$T/throw" "$T/fakehome/.reeve"
+ln -s "$T/fakehome/.reeve" "$T/link"
+export REEVE_HOME="$T/throw"
 
 out=$(env HALL_ENV=1 HALL_PANE_ID=w7:p1 HALL_SOCKET_PATH=/live.sock HALL_TAB_ID=w7:t1 HALL_BIN_PATH=/bin/hall \
           HALL_WORKSPACE_ID=w7 HERDR_ENV=1 HERDR_PANE_ID=w1:p1 HERDR_SOCKET_PATH=/h.sock HERDR_BIN_PATH=/bin/herdr \
@@ -25,6 +34,26 @@ eq "1 what the caller puts back after it is kept"      "$(HALL_ENV=1 "$S" env HA
 "$S" sh -c 'exit 7'; eq "2 the command's exit status is its own" "$?" 7
 "$S" 2>/dev/null; eq "2 no command is a usage error"   "$?" 2
 eq "2 --help prints its usage"                         "$("$S" --help | head -n 1 | cut -c1-30)" "Run a command with every varia"
+
+# The live home: unset REEVE_HOME means ~/.reeve to every household script.
+out=$(env -u REEVE_HOME HOME="$T/fakehome" "$S" sh -c 'echo ran' 2>"$T/err"); rc=$?
+eq  "3 REEVE_HOME unset refuses, rc 2"                 "$rc:$out" "2:"
+has "3 saying why, on stderr"                          "$(cat "$T/err")" "REEVE_HOME is not set, so the run would use the live home $T/fakehome/.reeve"
+out=$(HOME="$T/fakehome" REEVE_HOME='' "$S" sh -c 'echo ran' 2>/dev/null); rc=$?
+eq  "3 so does an empty one"                           "$rc:$out" "2:"
+out=$(HOME="$T/fakehome" REEVE_HOME="$T/fakehome/.reeve" "$S" sh -c 'echo ran' 2>"$T/err"); rc=$?
+eq  "3 the live home by name refuses"                  "$rc:$out" "2:"
+has "3 naming it"                                      "$(cat "$T/err")" "is the live home"
+eq  "3 so does it with a trailing slash"               "$(HOME="$T/fakehome" REEVE_HOME="$T/fakehome/.reeve/" "$S" sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+eq  "3 and through a symlink to it"                    "$(HOME="$T/fakehome" REEVE_HOME="$T/link" "$S" sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+eq  "3 and by a path with .. in it"                    "$(HOME="$T/fakehome" REEVE_HOME="$T/throw/../fakehome/.reeve" "$S" sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+eq  "3 a throwaway home runs"                          "$(HOME="$T/fakehome" "$S" sh -c 'echo ran')" ran
+# Put back after the scrub, through env, as its usage shows.
+eq  "4 one put back through env runs"                  "$(env -u REEVE_HOME HOME="$T/fakehome" "$S" env REEVE_HOME="$T/throw" sh -c 'printf %s "$REEVE_HOME"')" "$T/throw"
+eq  "4 the live one put back through env refuses"      "$(HOME="$T/fakehome" "$S" env REEVE_HOME="$T/fakehome/.reeve" sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+eq  "4 as does env -u REEVE_HOME"                      "$(HOME="$T/fakehome" "$S" env -u REEVE_HOME sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+eq  "4 and env -i"                                     "$(HOME="$T/fakehome" "$S" env -i sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+eq  "4 the last REEVE_HOME= wins, as env's does"       "$(HOME="$T/fakehome" "$S" env REEVE_HOME="$T/throw" REEVE_HOME="$T/fakehome/.reeve" true 2>/dev/null; echo "rc=$?")" "rc=2"
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]
