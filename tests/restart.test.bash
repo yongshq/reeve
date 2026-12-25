@@ -96,6 +96,9 @@ chmod +x "$FAKE/hall"
 export PATH="$FAKE:$PATH"
 export REEVE_HERDR_SESSION=stub
 export STUB_SOCK="$SCRATCH/herdr.sock"
+# Named, as a reeve that means this server names it: herdr.sh refuses a call
+# that changes a server whose socket nobody named.
+export REEVE_HERDR_SOCKET="$STUB_SOCK"
 # The server's socket file is there: whether it answers is the stub's say.
 : > "$STUB_SOCK"
 # A socket file nothing answers on: a pane that cannot be asked. One that is

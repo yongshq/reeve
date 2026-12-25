@@ -47,6 +47,7 @@ reeve_backend_stub_available()       { return 0; }
 reeve_backend_stub_describe()        { echo 'stub'; }
 reeve_backend_stub_agent_state()     { echo alive; }
 reeve_backend_stub_attention_state() { cat "$STUB_ATTN"; }
+reeve_backend_stub_kill()            { return 0; }
 reeve_backend_stub_wait_change() {
   [ -n "${STUB_STEP:-}" ] || return 2
   printf 'w\n' >> "$STUB_WAITS"
