@@ -1553,74 +1553,36 @@ place_store() {
 # Never for a hand (REEVE_HAND), which is no reeve, and never in a plain
 # terminal: no pane, no workspace, nothing to seat.
 
-# seat_since <sid>   "<since> [<until> <restart>]": when that session's seat
-# was taken. Its `seated` record (seated_store) when it carries one on, else
-# when its pane was recorded. <until> and <restart>, when there, bound the gap
-# of the last restart of the line of reeves it carries on: <until> the last
-# evidence that line was alive before the restart (seat_last_alive), <restart>
-# when the restart took the seat back. Nobody of that line sat there between
-# them, so a seat taken strictly inside that gap is not later than this one's;
-# one taken after the restart is. A record with <until> and no <restart>, from
-# before <restart> was kept, takes the record's own time.
+# seat_since <sid>   when that session's seat was taken: its `seated` record
+# (seated_store) when it carries one on, else when its pane was recorded. Only
+# the first field of `seated` is read, so a record an earlier version wrote
+# with more after it reads the same.
 seat_since() {
-  local d l s u r z
+  local d s
   d=$(session_dir "$1")
-  l=$(head -n 1 "$d/seated" 2>/dev/null)
-  read -r s u r z <<SEAT_SINCE_EOF
-$l
-SEAT_SINCE_EOF
-  case $s in ''|*[!0-9]*) s=$(file_mtime "$d/pane"); u='' ;; esac
+  s=$(head -n 1 "$d/seated" 2>/dev/null); s=${s%% *}
+  case $s in ''|*[!0-9]*) s=$(file_mtime "$d/pane") ;; esac
   case $s in ''|*[!0-9]*) return 0 ;; esac
-  case $u in *[!0-9]*) u='' ;; esac
-  if [ -z "$u" ]; then printf '%s\n' "$s"; return 0; fi
-  case $r in ''|*[!0-9]*) r=$(file_mtime "$d/seated") ;; esac
-  case $r in ''|*[!0-9]*) r='' ;; esac
-  printf '%s %s%s\n' "$s" "$u" "${r:+ $r}"
+  printf '%s\n' "$s"
 }
 
-# seat_last_alive <sid>   the latest evidence that session was alive: its
-# heartbeat (the time `seen` holds, stale for an idle reeve without the
-# statusline gauge) or the time of the latest record only that session writes
-# while it runs: its harness, its pane, its seat. Never a file a later session
-# writes into it. Nothing when none is there.
-seat_last_alive() {
-  local d m best='' f
-  d=$(session_dir "$1")
-  best=$(tr -dc '0-9' 2>/dev/null < "$d/seen")
-  for f in harness-pid pane seated; do
-    [ -f "$d/$f" ] || continue
-    m=$(file_mtime "$d/$f")
-    case $m in ''|*[!0-9]*) continue ;; esac
-    { [ -z "$best" ] || [ "$m" -gt "$best" ]; } && best=$m
-  done
-  [ -n "$best" ] && printf '%s\n' "$best"
-  return 0
-}
-
-# seat_carried <sid> <this harness pid>   "<since> [<until> <restart>]" of the
-# seat that session carries on from the reeve before it in this pane
-# (pane_predecessor), or nothing. Carried on: that reeve's harness is this one
-# (a /clear, which keeps its gap as it was), or gone or never recorded (a
-# restart, or a record from before), never one still running that is not this
-# one (a rival nested in its pane). A restart opens a new gap: from that
-# reeve's last evidence of life (seat_last_alive) to now.
+# seat_carried <sid> <this harness pid>   the seat time that session carries
+# on from the reeve before it in this pane (pane_predecessor), or nothing.
+# Carried on: that reeve's harness is this one (a /clear), or gone or never
+# recorded (a restart after an exit or a crash, or a record from before),
+# never one still running that is not this one (a rival nested in its pane).
+# A crash restart is a /clear: the reeve's name and memory are on disk, so it
+# carries the seat time unconditionally, however long it was down and whoever
+# sat in the workspace meanwhile, as `claude --resume` of its session does.
 seat_carried() {
-  local me=$1 mine=$2 p k st sc since until restart z
+  local me=$1 mine=$2 p k st
   p=$(pane_predecessor "$me"); k=${p%% *}
   [ -n "$k" ] || return 0
   st=$(harness_state "$k")
   if [ "$st" = alive ]; then
     [ -n "$mine" ] && [ "$(harness_recorded "$k")" = "$mine" ] || return 0
   fi
-  sc=$(seat_since "$k"); [ -n "$sc" ] || return 0
-  read -r since until restart z <<SEAT_CARRIED_EOF
-$sc
-SEAT_CARRIED_EOF
-  if [ "$st" != alive ]; then
-    until=$(seat_last_alive "$k"); [ -n "$until" ] || until=$since
-    restart=$(date +%s)
-  fi
-  printf '%s%s%s\n' "$since" "${until:+ $until}" "${until:+${restart:+ $restart}}"
+  seat_since "$k"
 }
 
 # seat_rival   "<sid> <name> pane|workspace" of the live reeve holding this
@@ -1629,11 +1591,10 @@ SEAT_CARRIED_EOF
 # (its /clear or restart, seat_carried), is held out only by one seated before
 # it (seat_since), so two reeves an older version seated together never shut
 # each other out: the later one is the rival, and the earlier stays earlier
-# through its own /clear and restart. One seated while the earlier was gone,
-# strictly inside the gap before its last restart, is not later; one seated
-# after that restart is.
+# through its own /clear and restart, and through a crash: one seated while
+# the earlier was down is the rival when it comes back.
 seat_rival() {
-  local me pane ws b mine since until restart z sc f d k n kp kw kg kt how
+  local me pane ws b mine since f d k n kp kw kg kt how
   me=$(reeve_session); [ -n "$me" ] || return 1
   [ -z "${REEVE_HAND:-}" ] || return 1
   pane=$(reeve_pane); ws=$(reeve_workspace)
@@ -1641,17 +1602,12 @@ seat_rival() {
   [ -d "$REEVE_HOME_D/state/sessions" ] || return 1
   b=herdr; [ "${HALL_ENV:-}" = 1 ] && b=hall
   mine=$(harness_pid)
-  sc=''
-  if [ -f "$(session_dir "$me")/seated" ]; then sc=$(seat_since "$me")
-  elif [ -n "$pane" ]; then sc=$(seat_carried "$me" "$mine")
+  since=''
+  if [ -f "$(session_dir "$me")/seated" ]; then since=$(seat_since "$me")
+  elif [ -n "$pane" ]; then since=$(seat_carried "$me" "$mine")
   fi
-  [ -z "$sc" ] && [ -n "$(session_name "$me")" ] && sc=$(seat_since "$me")
-  read -r since until restart z <<SEAT_RIVAL_SC_EOF
-$sc
-SEAT_RIVAL_SC_EOF
+  [ -z "$since" ] && [ -n "$(session_name "$me")" ] && since=$(seat_since "$me")
   case $since in *[!0-9]*) since='' ;; esac
-  case $until in *[!0-9]*) until='' ;; esac
-  case $restart in *[!0-9]*) restart='' ;; esac
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     d=$(dirname "$f"); k=$(basename "$d")
@@ -1668,11 +1624,10 @@ SEAT_RIVAL_SC_EOF
     fi
     [ -n "$how" ] || continue
     if [ -n "$since" ]; then
-      kt=$(seat_since "$k"); kt=${kt%% *}
+      kt=$(seat_since "$k")
       case $kt in
         ''|*[!0-9]*) ;;
-        *) [ "$kt" -ge "$since" ] && { [ -z "$until" ] || [ "$kt" -le "$until" ] \
-             || { [ -n "$restart" ] && [ "$kt" -ge "$restart" ]; }; } && continue ;;
+        *) [ "$kt" -ge "$since" ] && continue ;;
       esac
     fi
     seat_holds "$k" "$how" "$mine" || continue
