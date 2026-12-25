@@ -49,7 +49,8 @@ Never the worktree path unless the liege asks: they cannot act on it and it is n
 - **Unlanded work.** A branch with commits that the base does not have. That is the state where
   work gets forgotten, so name it.
 - **A stale copy.** An errand torn down whose branch still exists. It is not lost, but it is not
-  landed either.
+  landed either. `--all` folds a torn-down errand that finished into its `+ N finished, cleaned`
+  line, branch or no branch, so hunt these in `bin/reeve-status --all --history`.
 
 ## After the table
 

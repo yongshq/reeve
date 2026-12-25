@@ -14,7 +14,7 @@ instead of restarting.
 
 ## What is already safe without you
 
-Do not write these down. They are on disk and `bin/reeve-status --all` rebuilds them:
+Do not write these down. They are on disk and `bin/reeve-status --all --history` rebuilds them:
 
 - every errand, its brief, its status log, its report
 - which branch each one is on and how far ahead
@@ -46,9 +46,9 @@ It fills the factual sections from disk and leaves seams: `{TITLE}`, `{RESUME}`,
 none, because it reads as complete.
 
 `## In flight` holds a count and the live rows only, on the rule above: an errand that reached a
-terminal state and was cleaned up is pure record, so it is left out and `reeve-status --all`
-rebuilds it. A finished errand that still has a branch or a copy is not pure record, because
-somebody still has to decide what happens to it, and it stays. With nothing live the section is
+terminal state and was cleaned up is pure record, so it is left out and
+`reeve-status --all --history` rebuilds it. A finished errand that still has a branch or a copy is
+not pure record, because somebody still has to decide what happens to it, and it stays. With nothing live the section is
 one line saying so. Short is the point, so do not restore the full table believing it was lost.
 
 Then:

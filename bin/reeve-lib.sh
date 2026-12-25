@@ -1825,22 +1825,36 @@ STATUS_FIELD_EOF
 # read as nothing new. A locale that counts differently is a miss, never a
 # wrong hit: the marker is rewritten from a fresh reconcile.
 #
+# The whole file, past any NUL: one `read -d ''` stops at the first, so a log
+# holding one (only a raw write can put it there) measured the same however
+# much was appended after, and never gave way. Not `wc -c` or `stat`, which
+# would cost the fork per errand this is here to save.
+#
 # Only a verdict of done or failed with nothing open is ever written, so a
 # marker that matches means exactly that. status_reconcile stays the one reader
 # of the grammar: this only remembers what it said.
 
 settled_file() { printf '%s/state/settled/%s\n' "$REEVE_HOME_D" "$1"; }
 
+# log_length <file>   LOG_LEN set to the file's length, every NUL counted as
+# one, read with builtins alone. A file that cannot be read measures 0.
+log_length() {
+  local chunk=''
+  LOG_LEN=0
+  while IFS= read -r -d '' chunk; do LOG_LEN=$((LOG_LEN + ${#chunk} + 1)); done < "$1" 2>/dev/null
+  LOG_LEN=$((LOG_LEN + ${#chunk}))
+}
+
 # settled_get <id>   0 when the marker stands and the log has not grown since,
 # with SETTLED set to the verdict, done or failed. No fork.
 settled_get() {
-  local m s v='' n='' body=''
+  local m s v='' n=''
   SETTLED=''
   m="$REEVE_HOME_D/state/settled/$1"; s="$REEVE_HOME_D/errands/$1/status"
   [ -f "$m" ] && [ -f "$s" ] || return 1
   IFS=' ' read -r v n < "$m" 2>/dev/null || [ -n "$v" ] || return 1
-  IFS= read -r -d '' body < "$s" 2>/dev/null
-  [ "${#body}" = "$n" ] || return 1
+  log_length "$s"
+  [ "$LOG_LEN" = "$n" ] || return 1
   case $v in done|failed) SETTLED=$v; return 0 ;; esac
   return 1
 }
@@ -1851,11 +1865,11 @@ settled_get() {
 # written down: the verdict may predate the line. A marker that cannot be
 # written costs only the next listing the same reconcile.
 settled_note() {
-  local id=$1 s m d b1='' b2='' line st='' open=''
+  local id=$1 s m d n1 line st='' open=''
   SETTLED=''
   s=$(status_file "$id"); m=$(settled_file "$id")
   [ -f "$s" ] || return 1
-  IFS= read -r -d '' b1 < "$s" 2>/dev/null
+  log_length "$s"; n1=$LOG_LEN
   while IFS= read -r line; do
     case $line in
       state=*) st=${line#state=} ;;
@@ -1864,15 +1878,15 @@ settled_note() {
   done <<SETTLED_EOF
 $(status_reconcile "$id")
 SETTLED_EOF
-  IFS= read -r -d '' b2 < "$s" 2>/dev/null
-  [ "${#b1}" = "${#b2}" ] || return 1
+  log_length "$s"
+  [ "$n1" = "$LOG_LEN" ] || return 1
   case $st in done|failed) ;; *) return 1 ;; esac
   [ "$open" = 0 ] || return 1
   d=${m%/*}
   [ -d "$d" ] || mkdir -p "$d" 2>/dev/null
   # Written in place, no rename: a fork per errand is what this is here to
   # save, and a marker caught half written reads as a miss, never as a verdict.
-  { printf '%s %s\n' "$st" "${#b1}" > "$m"; } 2>/dev/null
+  { printf '%s %s\n' "$st" "$n1" > "$m"; } 2>/dev/null
   SETTLED=$st
   return 0
 }

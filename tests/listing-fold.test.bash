@@ -155,6 +155,19 @@ out=$(st --all --no-wake 2>&1)
 hasnt "once answered it folds again" "fin-failed " "$out"
 has "counted once more" "+ 1 finished, cleaned" "$out"
 
+# A NUL in the log, which only a raw write can put there, once stopped the
+# length at that byte, so nothing appended after it ever counted.
+# shellcheck disable=SC2086
+seed nul 'working: a\n' $CLEANED
+printf 'done: c\0junk\n' >> "$REEVE_HOME/errands/nul/status"
+out=$(st --all --no-wake 2>&1)
+hasnt "a finished log holding a NUL folds" "nul " "$out"
+printf 'blocked: reopened\n' >> "$REEVE_HOME/errands/nul/status"
+out=$(st --all --no-wake 2>&1)
+has "a line appended past the NUL still unfolds it" "nul " "$out"
+row=$(printf '%s\n' "$out" | grep '^nul ')
+has "and shows its new state" "blocked" "$row"
+
 printf '\n--- one errand by id is unchanged ---\n'
 
 one=$(st fin-failed 2>&1)
