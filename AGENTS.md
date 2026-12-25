@@ -480,7 +480,10 @@ Read, in order:
    gone) is that reeve carried on, name and errands; a second claude started while the old one
    still runs there is the rival. A reeve holds its workspace for as long as its pane is open,
    however quiet it has been: only a pane that is provably closed, its server's socket gone, or
-   its harness gone frees the workspace, and one that cannot be checked does not. A hand is never
+   its harness gone frees the workspace, and one that cannot be checked does not. The seat goes
+   with the name: a reeve returning after a crash (`/clear`, restart or `claude --resume`, in its
+   pane or a new one of that workspace) keeps its workspace over one seated while it was down,
+   and that one is then refused. A hand is never
    a reeve and never refused; a plain terminal has no seat.
 3. `$REEVE_HOME/liege.md`, `$REEVE_HOME/manors.md`, and `manors/<manor>.md` for the manor in hand.
 4. `bin/reeve-status --all` for anything still in flight, then `bin/reeve-status --orphans`. A

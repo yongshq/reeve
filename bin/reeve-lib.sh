@@ -1473,10 +1473,17 @@ session_names() { # session_names <sid>   every name the record held, current la
 # `workspace`, and the harness this process runs under, `harness-pid`
 # (harness_store).
 pane_store() {
-  local d p w b='' n='' rest; p=$(reeve_pane); [ -n "$p" ] || return 0
+  local d p w b='' n='' rest ow ohs os; p=$(reeve_pane); [ -n "$p" ] || return 0
   d=$(session_dir "$1")
   mkdir -p "$d" 2>/dev/null || return 0
   w=$(reeve_workspace)
+  # On a move, as they stood before it: the seat seated_store may keep.
+  ow=''; ohs=''; os=''
+  if [ "$(session_pane "$1")" != "$p" ]; then
+    ow=$(head -n 1 "$d/workspace" 2>/dev/null | tr -d '[:space:]')
+    ohs=$(harness_state "$1")
+    os=$(seat_since "$1")
+  fi
   if [ -z "$w" ]; then
     rm -f "$d/workspace" 2>/dev/null
   elif [ "$(head -n 1 "$d/workspace" 2>/dev/null)" != "$w" ]; then
@@ -1496,16 +1503,30 @@ pane_store() {
   mkdir -p "$d" 2>/dev/null || return 0
   printf '%s\n' "$p" > "$d/pane.$$" 2>/dev/null && mv -f "$d/pane.$$" "$d/pane" || rm -f "$d/pane.$$"
   place_store "$d"
-  seated_store "$1"
+  # A named reeve resumed into another pane of the same workspace, its own
+  # harness gone (a crash took the pane with it): the seat goes with the name,
+  # so it keeps the seat time it had there. Another workspace: a fresh seat.
+  if [ -n "$os" ] && [ "$ohs" = gone ] && [ -n "$(session_name "$1")" ] && pane_eq "$ow" "$w"; then
+    seated_store "$1" "$os"
+  else
+    seated_store "$1"
+  fi
 }
 
-# seated_store <sid>   beside a pane just recorded, `seated`: the seat this
-# session carries on from the reeve before it in the pane (seat_carried), so
-# its /clear or restart keeps the seat time its first session took, however
-# many times over. None carried, none kept.
+# seated_store <sid> [<seat time kept>]   beside a pane just recorded,
+# `seated`: the seat this session carries on from the reeve before it in the
+# pane (seat_carried), so its /clear or restart keeps the seat time its first
+# session took, however many times over; or the one it kept from its own
+# earlier pane in the workspace (pane_store), whichever is earlier. None
+# carried or kept, none recorded.
 seated_store() {
   local d sc; d=$(session_dir "$1")
   sc=$(seat_carried "$1" "$(harness_pid)")
+  case $sc in *[!0-9]*) sc='' ;; esac
+  case ${2:-} in
+    ''|*[!0-9]*) ;;
+    *) { [ -z "$sc" ] || [ "$2" -lt "$sc" ]; } && sc=$2 ;;
+  esac
   if [ -z "$sc" ]; then rm -f "$d/seated" 2>/dev/null; return 0; fi
   printf '%s\n' "$sc" > "$d/seated.$$" 2>/dev/null && mv -f "$d/seated.$$" "$d/seated" || rm -f "$d/seated.$$"
   return 0
@@ -1572,12 +1593,26 @@ seat_since() {
 # recorded (a restart after an exit or a crash, or a record from before),
 # never one still running that is not this one (a rival nested in its pane).
 # A crash restart is a /clear: the reeve's name and memory are on disk, so it
-# carries the seat time unconditionally, however long it was down and whoever
-# sat in the workspace meanwhile, as `claude --resume` of its session does.
+# carries the seat time however long it was down and whoever sat in the
+# workspace meanwhile, as `claude --resume` of its session does.
+# The seat goes with the name: carried only by that reeve carried on, a
+# session holding its name, or holding none and about to take it (reeve_name's
+# order: no $REEVE_NAME naming another, its name live on no other pane). Any
+# other reeve landing in its pane is a newcomer, seated from its own pane.
 seat_carried() {
-  local me=$1 mine=$2 p k st
-  p=$(pane_predecessor "$me"); k=${p%% *}
+  local me=$1 mine=$2 p k pn n st
+  p=$(pane_predecessor "$me"); k=${p%% *}; pn=${p#* }
   [ -n "$k" ] || return 0
+  n=$(session_name "$me")
+  if [ -n "$n" ]; then
+    [ "$n" = "$pn" ] || return 0
+  else
+    if [ -n "${REEVE_NAME:-}" ] && [ "$REEVE_NAME" != "$pn" ] && valid_reeve_name "$REEVE_NAME" \
+      && ! name_live_elsewhere "$REEVE_NAME" "$(reeve_pane)" "$me" >/dev/null; then
+      return 0
+    fi
+    name_live_elsewhere "$pn" "$(reeve_pane)" "$me" >/dev/null && return 0
+  fi
   st=$(harness_state "$k")
   if [ "$st" = alive ]; then
     [ -n "$mine" ] && [ "$(harness_recorded "$k")" = "$mine" ] || return 0

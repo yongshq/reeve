@@ -24,8 +24,10 @@
 #   9. two reeves an older version seated together: the later one is the rival,
 #      through the earlier one's /clear and restart; a crash restart is a
 #      /clear, so one seated while the first was down is the rival when it
-#      comes back, by a new session or by claude --resume, as is one seated
-#      after it
+#      comes back, by a new session or by claude --resume, in its pane or a
+#      new pane of its workspace, as is one seated after it; the seat goes
+#      with the name, so another reeve landing in a gone reeve's pane carries
+#      none of its seat
 #  10. a harness stamp reads alike whatever the reader's zone and locale
 #  11. a harness another runs directly, no shell between, is its own
 #  12. a session refused a seat briefs and dispatches nothing
@@ -457,6 +459,66 @@ eq "9 and is not locked out either" "0" "$rc"
 out=$(as y "$HY" w1:p2 w1 "$ADOPT" --mine 2>&1); rc=$?
 eq "9 the later one is still the rival" "1" "$rc"
 has "9 held out by Aldric's line" "$out" "reeve Aldric (session x"
+
+# The seat goes with the name: another reeve landing in a gone reeve's pane
+# carries none of its seat. Zeno sat in w1:p3 two days ago, its harness gone;
+# Aldric holds w1 from w1:p1, seated an hour ago, alive; Bran is a reeve of
+# w2, crashed.
+fresh foreign
+now=$(date +%s)
+mkrec() { # mkrec <sid> <name> <pane> <ws> <pane mtime> <harness pid>
+  mkdir -p "$(SESS "$1")"
+  printf '%s\n' "$2" > "$(SESS "$1")/name"; date +%s > "$(SESS "$1")/seen"
+  printf '%s@%s\n' "$3" "$SOCK" > "$(SESS "$1")/pane"; printf '%s@%s\n' "$4" "$SOCK" > "$(SESS "$1")/workspace"
+  bash -c '. "$1"; harness_stamp "$2"' _ "$LIB" "$6" > "$(SESS "$1")/harness-pid"
+  stamp "$(SESS "$1")/pane" "$5"
+}
+harness; HZ=$H; mkrec z Zeno w1:p3 w1 $((now - 172800)) "$HZ"; kill "$HZ"; wait "$HZ" 2>/dev/null
+harness; HX=$H; mkrec x Aldric w1:p1 w1 $((now - 3600)) "$HX"
+harness; HB=$H; mkrec y Bran w2:p1 w2 $((now - 1800)) "$HB"; kill "$HB"; wait "$HB" 2>/dev/null
+harness; HB2=$H
+hook_in y resume | as y "$HB2" w1:p3 w1 "$START" >/dev/null 2>&1
+eq "9 another reeve resumed into a gone reeve's pane carries no seat" "" "$(cat "$(SESS y)/seated" 2>/dev/null)"
+out=$(as y "$HB2" w1:p3 w1 "$ADOPT" --mine 2>&1); rc=$?
+eq "9 and is the rival in the held workspace" "1" "$rc"
+has "9 held out by the holder" "$out" "reeve Aldric (session x) already holds this workspace"
+as x "$HX" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 the holder still adopts" "0" "$rc"
+as x "$HX" w1:p1 w1 "$BRIEF" t9f "$REPO" --office scout >/dev/null 2>&1; rc=$?
+eq "9 and briefs" "0" "$rc"
+kill "$HB2" 2>/dev/null; wait "$HB2" 2>/dev/null
+rm -f "$(SESS y)/pane" "$(SESS y)/workspace" "$(SESS y)/seated"
+harness; HC=$H
+out=$(as c "$HC" w1:p3 w1 env REEVE_NAME=Cole "$N" 2>&1); rc=$?
+has "9 a fresh session named another by REEVE_NAME in that pane is refused" "$out" \
+   "reeve Aldric (session x) already holds this workspace"
+eq "9 and takes no name" "" "$(cat "$(SESS c)/name" 2>/dev/null)"
+as x "$HX" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 the holder adopts still" "0" "$rc"
+
+# A crashed reeve whose pane closed with it, back by claude --resume in a new
+# pane of its workspace, keeps its seat time there; in another workspace its
+# seat starts afresh.
+fresh pane-move
+crashed_x
+harness; HY=$H
+out=$(as y "$HY" w1:p2 w1 "$N" 2>&1); rc=$?
+eq "9 while the first is down, a reeve in its workspace is named (pane move)" "0 Bran" "$rc $out"
+first=$(bash -c '. "$1"; seat_since x' _ "$LIB")
+sleep 1
+harness; HX2=$H
+out=$(hook_in x resume | as x "$HX2" w1:p4 w1 "$START")
+hasnt "9 claude --resume in a new pane of its workspace is not refused" "$out" "Not a reeve here"
+eq "9 it keeps its seat time there" "$first" "$(cat "$(SESS x)/seated" 2>/dev/null)"
+as x "$HX2" w1:p4 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 it adopts" "0" "$rc"
+out=$(as y "$HY" w1:p2 w1 "$ADOPT" --mine 2>&1); rc=$?
+eq "9 the one seated while it was down is the rival" "1" "$rc"
+has "9 held out by the returning reeve" "$out" "reeve Aldric (session x) already holds this workspace"
+kill "$HX2" 2>/dev/null; wait "$HX2" 2>/dev/null
+harness; HX3=$H
+hook_in x resume | as x "$HX3" w2:p1 w2 "$START" >/dev/null 2>&1
+eq "9 resumed into another workspace, its seat starts afresh" "" "$(cat "$(SESS x)/seated" 2>/dev/null)"
 
 printf '\n--- 10. the harness stamp reads alike in any zone and locale ---\n'
 fresh stamp
