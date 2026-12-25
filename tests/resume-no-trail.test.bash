@@ -42,6 +42,9 @@ ck_not() { case $2 in *"$3"*) bad "$1" "output mentioned [$3]" ;; *) ok "$1" ;; 
 
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/reeve-resume-no-trail-test.XXXXXX") || exit 1
 SCRATCH=$(cd -P "$SCRATCH" && pwd)
+# The servers' socket files are there, so a holder on them is one that cannot
+# be asked, never one whose server is gone (which frees its name).
+SOCKD="$SCRATCH/sock"; mkdir -p "$SOCKD"; : > "$SOCKD/herdr.sock"; : > "$SOCKD/other.sock"
 trap 'rm -rf "$SCRATCH"' EXIT
 
 unset CLAUDE_CODE_SESSION_ID REEVE_HAND REEVE_SESSION REEVE_NAME \
@@ -103,7 +106,7 @@ ctx_of() { printf '%s' "$1" | python3 -c 'import json, sys; print(json.load(sys.
 prune() { REEVE_SESSION=${1:-other} bash -c '. "$0"/bin/reeve-lib.sh; sessions_prune' "$ROOT"; }
 NOW=$(date +%s)
 DAY=86400
-P=wT:p3@/sock/herdr.sock
+P=wT:p3@$SOCKD/herdr.sock
 
 echo '--- 1. a named record outlasts session-retain ---'
 fresh_home home1
@@ -129,18 +132,18 @@ ck_eq '1 ... so inside session-retain it is kept' "$(gone short)" kept
 echo '--- 2. the report: a quiet reeve ends, the next session in its pane resumes it ---'
 fresh_home home2
 reeve bran-old Bran $((NOW - 19 * DAY)) "$P"
-reeve aldric Aldric "$NOW" wS:p1@/sock/herdr.sock
+reeve aldric Aldric "$NOW" wS:p1@$SOCKD/herdr.sock
 # Another reeve's command prunes, as it did on the machine.
 prune aldric >/dev/null
 ck_eq '2 the quiet reeve keeps its record' "$(gone bran-old)" kept
-hook SessionEnd bran-old "$SCRATCH/bran.jsonl" prompt_input_exit | HERDR_PANE_ID=wT:p3 HERDR_SOCKET_PATH=/sock/herdr.sock "$END"
+hook SessionEnd bran-old "$SCRATCH/bran.jsonl" prompt_input_exit | HERDR_PANE_ID=wT:p3 HERDR_SOCKET_PATH=$SOCKD/herdr.sock "$END"
 ck_eq '2 so its end leaves a trail' "$(ls "$REEVE_HOME/state/trails" 2>/dev/null | wc -l | tr -d ' ')" 1
-OUT=$(hook SessionStart bran-new "$SCRATCH/new.jsonl" startup /Users/x | HERDR_PANE_ID=wT:p3 HERDR_SOCKET_PATH=/sock/herdr.sock "$START" 2>&1)
+OUT=$(hook SessionStart bran-new "$SCRATCH/new.jsonl" startup /Users/x | HERDR_PANE_ID=wT:p3 HERDR_SOCKET_PATH=$SOCKD/herdr.sock "$START" 2>&1)
 ck_eq '2 the next session in the pane is offered Bran' "$(sys_of "$OUT")" 'Bran was here, say resume to pick up.'
-OUT=$(prompt bran-new resume /Users/x | HERDR_PANE_ID=wT:p3 HERDR_SOCKET_PATH=/sock/herdr.sock "$ROUTE" 2>&1)
+OUT=$(prompt bran-new resume /Users/x | HERDR_PANE_ID=wT:p3 HERDR_SOCKET_PATH=$SOCKD/herdr.sock "$ROUTE" 2>&1)
 ck_has '2 a bare resume is routed to the reeve' "$OUT" 'reeve-session-start --resume'
 ck_has '2 ... naming Bran' "$OUT" 'reeve Bran (session bran-old)'
-OUT=$(cd "$SCRATCH" && REEVE_SESSION=bran-new HERDR_PANE_ID=wT:p3 HERDR_SOCKET_PATH=/sock/herdr.sock "$START" --resume "$HOME" 2>&1); RC=$?
+OUT=$(cd "$SCRATCH" && REEVE_SESSION=bran-new HERDR_PANE_ID=wT:p3 HERDR_SOCKET_PATH=$SOCKD/herdr.sock "$START" --resume "$HOME" 2>&1); RC=$?
 ck_eq '2 --resume from another directory: taken by the pane' "$RC" 0
 ck_has '2 ... as Bran' "$OUT" 'Name: Bran, claimed'
 ck_eq '2 ... the name recorded' "$(cat "$REEVE_HOME/state/sessions/bran-new/name" 2>/dev/null)" Bran
@@ -150,7 +153,7 @@ fresh_home home3
 reeve gone-reeve Bran $((NOW - 3600)) "$P"
 printf 'office=scout\nbackend=stub\ndispatched=2026-10-07T10:00:00\nsession=gone-reeve\nreeve=Bran\n' > "$REEVE_HOME/state/e1.meta"
 mkdir -p "$REEVE_HOME/errands/e1"; printf 'working: started\n' > "$REEVE_HOME/errands/e1/status"
-H="HERDR_PANE_ID=wT:p3 HERDR_SOCKET_PATH=/sock/herdr.sock"
+H="HERDR_PANE_ID=wT:p3 HERDR_SOCKET_PATH=$SOCKD/herdr.sock"
 OUT=$(hook SessionStart new1 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
 ck_eq '3 startup in the pane: offered' "$(sys_of "$OUT")" 'Bran was here, say resume to pick up.'
 C=$(ctx_of "$OUT")
@@ -158,11 +161,11 @@ ck_has '3 ... says it left no trail' "$C" 'left no trail'
 ck_has '3 ... says how to take it' "$C" 'reeve-session-start --resume'
 ck_not '3 ... nothing taken' "$(ls "$REEVE_HOME/state/sessions/gone-reeve")" successor
 ck_eq '3 ... no name for the new session' "$(cat "$REEVE_HOME/state/sessions/new1/name" 2>/dev/null)" ''
-OUT=$(hook SessionStart new1 "$SCRATCH/new.jsonl" startup | HERDR_PANE_ID=wT:p4 HERDR_SOCKET_PATH=/sock/herdr.sock "$START" 2>&1)
+OUT=$(hook SessionStart new1 "$SCRATCH/new.jsonl" startup | HERDR_PANE_ID=wT:p4 HERDR_SOCKET_PATH=$SOCKD/herdr.sock "$START" 2>&1)
 ck_eq '3 another pane: nothing' "$OUT" ''
 OUT=$(hook SessionStart new1 "$SCRATCH/new.jsonl" startup | "$START" 2>&1)
 ck_eq '3 outside herdr, no trail: nothing' "$OUT" ''
-OUT=$(hook SessionStart new1 "$SCRATCH/new.jsonl" startup | HERDR_PANE_ID=wT:p3 HERDR_SOCKET_PATH=/sock/other.sock "$START" 2>&1)
+OUT=$(hook SessionStart new1 "$SCRATCH/new.jsonl" startup | HERDR_PANE_ID=wT:p3 HERDR_SOCKET_PATH=$SOCKD/other.sock "$START" 2>&1)
 ck_eq '3 the same id on another server: nothing' "$OUT" ''
 printf '%s\n' 60 > "$REEVE_HOME/config/resume-window"
 OUT=$(hook SessionStart new1 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
@@ -227,7 +230,7 @@ OUT=$(REEVE_SESSION=new1 REEVE_HAND=1 env $H "$START" --check "$SCRATCH/work" 2>
 ck_eq '4 --check from a hand: nothing, exit 1' "$OUT|$RC" '|1'
 OUT=$(REEVE_SESSION=new1 env $H "$START" --check "$SCRATCH/work" 2>&1); RC=$?
 ck_eq '4 --check: the offered reeve, exit 0' "$OUT|$RC" 'gone-reeve Bran pane|0'
-OUT=$(prompt new1 resume | HERDR_PANE_ID=wT:p9 HERDR_SOCKET_PATH=/sock/herdr.sock "$ROUTE" 2>&1)
+OUT=$(prompt new1 resume | HERDR_PANE_ID=wT:p9 HERDR_SOCKET_PATH=$SOCKD/herdr.sock "$ROUTE" 2>&1)
 ck_eq '4 a pane no reeve used: nothing' "$OUT" ''
 OUT=$(prompt gone-reeve resume | env $H "$ROUTE" 2>&1)
 ck_eq '4 the reeve itself: nothing' "$OUT" ''
@@ -291,8 +294,8 @@ mtime_ago() { python3 -c 'import os, sys, time; t = time.time() - int(sys.argv[2
 # C. A trail 61 days old in hall pane w1:p1, the most reused pane id: a
 # non-reeve session there typing resume is left to its own resume.
 fresh_home home6c
-HL="HALL_ENV=1 HALL_PANE_ID=w1:p1 HALL_SOCKET_PATH=/sock/hall.sock"
-reeve bran-hall Bran $((NOW - 61 * DAY)) w1:p1@/sock/hall.sock
+HL="HALL_ENV=1 HALL_PANE_ID=w1:p1 HALL_SOCKET_PATH=$SOCKD/hall.sock"
+reeve bran-hall Bran $((NOW - 61 * DAY)) w1:p1@$SOCKD/hall.sock
 hook SessionEnd bran-hall "$SCRATCH/b.jsonl" prompt_input_exit | env $HL "$END"
 for t in "$REEVE_HOME/state/trails/"*; do sed -i.bak "s/^ended=.*/ended=$((NOW - 61 * DAY))/" "$t"; rm -f "$t.bak"; done
 ck_eq '6C the stale trail is there' "$(ls "$REEVE_HOME/state/trails" | wc -l | tr -d ' ')" 1
@@ -528,7 +531,7 @@ ck_eq '8 PB-clear ... a /clear inside the alive window: offered' "$(sys_of "$OUT
 # so its bare resume is still not routed, and --check refuses.
 fresh_home home8a
 reeve crashed Bran $((NOW - 60)) "$P"
-reeve rival Bran "$NOW" wT:p9@/sock/herdr.sock
+reeve rival Bran "$NOW" wT:p9@$SOCKD/herdr.sock
 printf 'office=scout\nbackend=stub\ndispatched=2026-10-07T10:00:00\nsession=rival\nreeve=Bran\n' > "$REEVE_HOME/state/e1.meta"
 mkdir -p "$REEVE_HOME/errands/e1"; printf 'working: started\n' > "$REEVE_HOME/errands/e1/status"
 OUT=$(hook SessionStart s1 "$SCRATCH/new.jsonl" startup | env $H "$START" 2>&1)
