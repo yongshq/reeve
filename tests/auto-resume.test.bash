@@ -23,10 +23,11 @@
 #      race); the names read once, not per record; the start context says to
 #      act only on the note; the offered reeve's former name is its own; the
 #      say-resume offer keeps its own rule: the bare phrase or the offered
-#      reeve's name, never "resume please" or "resume later"
+#      reeve's name, never "resume please" or "resume later"; a former name
+#      another reeve holds now is that reeve's, not the offered one's
 #   7. the third review: a pool name is a name, auto or not, with no record of
 #      it ("continue Odo"); a token a killed copy left is reclaimed once older
-#      than the hook's timeout, by one copy only, a fresh one never
+#      than a minute, by one copy only, a fresh one never
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 END="$ROOT/bin/reeve-session-end"
 START="$ROOT/bin/reeve-session-start"
@@ -454,6 +455,28 @@ printf '0\n' > "$REEVE_HOME/config/auto-resume-window"
 hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
 OUT=$(prompt new 'continue Edwin' | env $H "$ROUTE" 2>&1)
 ck_has '6d "continue Edwin", say-resume: routed' "$OUT" 'Reeve resume: the liege'"'"'s "resume" here means reeve Aldric'
+# 6f. A current name outranks a former one: Edwin, Aldric's former name, now
+# held by another reeve, asks for that one. Not routed, auto or not.
+pane_trail home6f
+printf 'Edwin\nAldric\n' > "$REEVE_HOME/state/sessions/old/names"
+reeve edwin Edwin "$NOW" wB:p9
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+OUT=$(prompt new 'continue Edwin' | env $H "$ROUTE" 2>&1)
+ck_eq '6f "continue Edwin", Edwin now another reeve'"'"'s, auto: not routed' "$OUT" ''
+ck_eq '6f ... the auto line taken' "$(offer_of new)" 'old offered'
+OUT=$(prompt new 'continue Edwin' | env $H "$ROUTE" 2>&1)
+ck_eq '6f ... a later "continue Edwin", say-resume: not routed' "$OUT" ''
+OUT=$(prompt new 'continue Aldric' | env $H "$ROUTE" 2>&1)
+ck_has '6f ... "continue Aldric" still routed' "$OUT" 'reeve Aldric (session old)'
+pane_trail home6f2
+printf 'Edwin\nAldric\n' > "$REEVE_HOME/state/sessions/old/names"
+reeve edwin Edwin "$NOW" wB:p9
+printf '0\n' > "$REEVE_HOME/config/auto-resume-window"
+hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1
+OUT=$(prompt new 'continue Edwin' | env $H "$ROUTE" 2>&1)
+ck_eq '6f "continue Edwin", Edwin now another reeve'"'"'s, say-resume: not routed' "$OUT" ''
+OUT=$(prompt new resume | env $H "$ROUTE" 2>&1)
+ck_has '6f ... a bare "resume" still routed' "$OUT" 'Reeve resume: the liege'"'"'s "resume" here means reeve Aldric'
 
 # 6e. The say-resume offer, past the window, keeps its own rule: the bare
 # phrase, or the offered reeve's own name. A word after it that is not that
@@ -496,8 +519,8 @@ OUT=$(prompt new 'resume please' | env $H "$ROUTE" 2>&1)
 ck_has '7a auto [resume please]: routed' "$OUT" 'Reeve auto-resume:'
 
 # 7b. A copy killed between taking the token and putting the offer back
-# leaves the token, the offer still auto. Once the token is older than the
-# hook's timeout, the next prompt reclaims it; a fresh one is a live copy's.
+# leaves the token, the offer still auto. Once the token is older than a
+# minute, the next prompt reclaims it; a fresh one is a live copy's.
 backdate() { python3 -c 'import os, sys, time; t = time.time() - 300; os.utime(sys.argv[1], (t, t))' "$1"; }
 pane_trail home7b
 hook SessionStart new "$SCRATCH/new.jsonl" startup | env $H "$START" >/dev/null 2>&1

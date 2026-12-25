@@ -184,7 +184,8 @@ once: the whole context, or the carry's result once it has landed.
 After an exit, the session that comes
 straight after a reeve there is offered it (`<Name> was here, say resume to pick up`), and a bare
 `resume` or `continue` in that session is routed to `reeve-session-start --resume`, as is one
-followed by the offered reeve's name, or any name its record held (`let's continue <Name>`). Any
+followed by the offered reeve's name, or any name its record held (`let's continue <Name>`), save
+a former name another record holds now: a current name outranks a former one. Any
 other word after it is not routed: `continue Bran` in Aldric's pane asks for Bran, and `resume
 later` is no resume now. A reeve killed or crashed
 leaves no trail, so its pane's record stands in for one. Inside `config/session-stale` of its last
@@ -215,7 +216,8 @@ reeve named, or a hook that never answered) leaves the session plain. `fresh` (a
 so neither a later `resume` in that session nor the next session in the pane is routed to that
 reeve. Only the first prompt is ever auto-routed, whatever came of it: later ones route by a
 resume phrase alone, as above. The first copy of the hook to see the prompt takes the auto line
-under a one-shot token (`offer.auto-taken`); a token older than the hook's timeout, left by a copy
+under a one-shot token (`offer.auto-taken`); a token older than a minute (well past the hook's 10s
+timeout), left by a copy
 killed before it put the offer back, is reclaimed by the next prompt, so the session is not locked
 out of its resume. A pane reeve still alive by its heartbeat is routed the same way, and
 `--resume` refuses it until that session is gone, unchanged. A hand and a session already holding a
