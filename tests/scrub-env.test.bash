@@ -67,5 +67,19 @@ has "5 naming the option it did not read"              "$(cat "$T/err")" "env op
 eq  "5 the forms it reads still run"                  "$(HOME="$T/fakehome" "$S" env -u BAR FOO=1 sh -c 'echo ran' 2>/dev/null)" ran
 eq  "5 a lone - still reads as env -i"                 "$(HOME="$T/fakehome" "$S" env - sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
 
+# env by path is env, and an env it runs is read too: either can unset the
+# throwaway home or put the live one back.
+E=$(command -v env)
+eq  "6 env by path: -u REEVE_HOME refuses"             "$(HOME="$T/fakehome" "$S" "$E" -u REEVE_HOME sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+eq  "6 env by path: the live home put back refuses"    "$(HOME="$T/fakehome" "$S" "$E" REEVE_HOME="$T/fakehome/.reeve" sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+eq  "6 env by path: an option it does not read refuses" "$(HOME="$T/fakehome" "$S" "$E" -uREEVE_HOME sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+eq  "6 env by path: a throwaway put back runs"         "$(env -u REEVE_HOME HOME="$T/fakehome" "$S" "$E" REEVE_HOME="$T/throw" sh -c 'printf %s "$REEVE_HOME"')" "$T/throw"
+eq  "6 a nested env -u REEVE_HOME refuses"             "$(HOME="$T/fakehome" "$S" env REEVE_HOME="$T/throw" env -u REEVE_HOME sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+eq  "6 a nested env by path putting the live home back refuses" "$(HOME="$T/fakehome" "$S" env FOO=1 "$E" REEVE_HOME="$T/fakehome/.reeve" sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+eq  "6 a nested env -i refuses"                        "$(HOME="$T/fakehome" "$S" env "$E" -i sh -c 'echo ran' 2>/dev/null; echo "rc=$?")" "rc=2"
+eq  "6 a nested env setting a throwaway runs"          "$(env -u REEVE_HOME HOME="$T/fakehome" "$S" env -u FOO env REEVE_HOME="$T/throw" sh -c 'printf %s "$REEVE_HOME"')" "$T/throw"
+eq  "6 a variable named env is not a command"          "$(HOME="$T/fakehome" "$S" env -u env sh -c 'echo ran' 2>/dev/null)" ran
+eq  "6 a word that only ends in env is not env"        "$(HOME="$T/fakehome" "$S" sh -c 'echo ran' myenv 2>/dev/null)" ran
+
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]
