@@ -20,8 +20,11 @@ default when no flag, `REEVE_BACKEND` or `config/backend` names one, so a pane t
 variable still never reaches herdr. An errand keeps the backend its record names, so a herdr errand
 stays on herdr whatever the caller's environment, and a record with none is herdr's.
 herdr keeps the same guard: a call that changes the server is refused unless a socket is named, by
-`$REEVE_HERDR_SOCKET` or `$HERDR_SOCKET_PATH` (herdr sets it in its own panes), and a read still
-falls back to the default session. The call itself still names its server by `--session`. Both
+`$REEVE_HERDR_SOCKET` or `$HERDR_SOCKET_PATH` (herdr sets it in its own panes), and goes only to
+the session `herdr session list` shows listening on that socket (paths compared physically). A
+named socket no running session listens on, a throwaway one or a hall pane's, refuses too: never
+the default session. A read goes to that same session, and falls back to the default session only
+when no socket is named or none listens on it. Every call names its server by `--session`. Both
 backends' `describe` say so on the line `reeve-backend list` and `reeve-doctor` print.
 From a hall pane (`HALL_ENV=1`), `reeve-backend list` and `reeve-doctor` do not run herdr at all,
 since herdr's own checks there would read herdr's config folder; each says so in one line, and a

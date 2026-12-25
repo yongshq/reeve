@@ -234,7 +234,7 @@ case "$1 $2" in
   'tab get')        printf '{"result":{"tab":{"tab_id":"%s","label":"someone else"}}}\n' "$3" ;;
   'pane send-keys') [ -n "${STUB_KEYFAIL:-}" ] && exit 1; printf '{"result":{"type":"ok"}}\n' ;;
   'agent explain')  printf '%s\n' "${STUB_EXPLAIN-{\"state\":\"blocked\"}}" ;;
-  'session list')   printf '{"sessions":[{"name":"stub","default":true}]}\n' ;;
+  'session list')   printf '{"sessions":[{"name":"stub","default":true,"socket_path":"/fake/herdr.sock"}]}\n' ;;
   *) exit 1 ;;
 esac
 HERDR
@@ -265,7 +265,7 @@ HERDR
   ck_eq  "7 a pane that is still its own gets the key"     "$rc" 0
   ck_has "7 so"                                            "$(cat "$STUB_LOG")" "pane send-keys w7:p9 esc"
   ck_eq  "7 the screen is read again, after the identity, just before the key" \
-         "$(cut -d' ' -f1,2 "$STUB_LOG" | tr '\n' ,)" "pane get,agent explain,pane send-keys,"
+         "$(cut -d' ' -f1,2 "$STUB_LOG" | tr '\n' ,)" "session list,pane get,agent explain,pane send-keys,"
   : > "$STUB_LOG"; ( PATH="$FAKE:$PATH" REEVE_IDENT_TRIES=1 HERDR_SOCKET_PATH=/fake/herdr.sock; \
     unset REEVE_HERDR_SESSION; \
     . "$ROOT/backends/herdr.sh"; reeve_backend_herdr_dismiss_dialog 'w7|w7:p9|w7:t9' ) 2>/dev/null; rc=$?
@@ -291,6 +291,15 @@ HERDR
     . "$ROOT/backends/herdr.sh"; reeve_backend_herdr_dismiss_dialog 'w7|w7:p9|w7:t9' ) 2>/dev/null; rc=$?
   ck_eq  "7b REEVE_HERDR_SOCKET names one: the deny goes"  "$rc" 0
   ck_has "7b with its key"                                 "$(cat "$STUB_LOG")" "pane send-keys w7:p9 esc"
+  # A socket named that no running session listens on: a repro that named a
+  # throwaway one to isolate itself. The key never goes to the default session.
+  : > "$STUB_LOG"
+  err=$( ( PATH="$FAKE:$PATH" REEVE_IDENT_TRIES=1 HERDR_SOCKET_PATH="$SCRATCH/throwaway.sock"; \
+           unset REEVE_HERDR_SESSION REEVE_HERDR_SOCKET; \
+           . "$ROOT/backends/herdr.sh"; reeve_backend_herdr_dismiss_dialog 'w7|w7:p9|w7:t9' ) 2>&1 >/dev/null ); rc=$?
+  ck_eq  "7b a socket no session listens on: the deny refuses" "$rc" 1
+  ck_has "7b saying which"                                 "$err" "herdr: pane send-keys refused: socket $SCRATCH/throwaway.sock is not a running herdr session"
+  ck_eq  "7b asking only which session listens there"      "$(cut -d' ' -f1,2 "$STUB_LOG" | tr '\n' ,)" "session list,"
 fi
 
 echo

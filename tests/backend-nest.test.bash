@@ -46,7 +46,8 @@ FAKE="$SCRATCH/fakebin"; mkdir -p "$FAKE"
 LOG="$SCRATCH/argv"; export STUB_LOG="$LOG"
 # herdr: STUB_WS lists the workspaces that exist, each labelled $STUB_LABEL.
 # tab create answers with a tab and root pane in the workspace it was asked for,
-# unless STUB_TAB_FAIL is set. Its one session, `stub`, listens on $STUB_SOCK.
+# unless STUB_TAB_FAIL is set. Its one session, `stub`, listens on $STUB_SOCK,
+# unless STUB_SESSIONS gives session list's whole answer.
 # STUB_PANES lists the panes that exist; pane get on any other is not found, or
 # a server error under STUB_PANE_ERR. process-info names $STUB_FG. STUB_TABS
 # lists the tabs tab get finds. Error
@@ -56,6 +57,7 @@ cat > "$FAKE/herdr" <<'HERDR'
 printf '%s\n' "$*" >> "$STUB_LOG"
 case "$1 $2" in
   'session list')
+    [ -n "${STUB_SESSIONS:-}" ] && { printf '%s\n' "$STUB_SESSIONS"; exit 0; }
     printf '{"sessions":[{"default":true,"name":"stub","socket_path":"%s"}]}\n' "$STUB_SOCK" ;;
   'workspace get')
     for w in ${STUB_WS:-}; do
@@ -170,9 +172,13 @@ eq  "1 one held on another server does not hold this one"    "$out" "w61$S"
 out=$(STUB_WS='w7' h ensure_group Bran "w7$S" "w61$S" "w7$S")
 eq  "1 a known one another reeve holds is not reused"        "$out" "wNEW$S"
 # A server that lists no socket: nothing can be reused, and it says so once.
-out=$(STUB_SOCK='' STUB_LABEL=Aldric STUB_WS='w7' h ensure_group Aldric "w7$S" 2>"$SCRATCH/err")
-eq  "1 with no socket listed, a new workspace, bare"         "$out" wNEW
+# Nor can it be shown to be the server the named socket belongs to, so nothing
+# is made on it either.
+out=$(STUB_SOCK='' STUB_LABEL=Aldric STUB_WS='w7' h ensure_group Aldric "w7$S" 2>"$SCRATCH/err"); rc=$?
+eq  "1 with no socket listed, nothing is made"               "$rc:$out" "1:"
+nas "1 no create sent"                                       "$(calls)" "workspace create"
 eq  "1 said once on stderr"                                  "$(grep -c 'lists no socket path' "$SCRATCH/err")" 1
+has "1 with the refusal"                                     "$(cat "$SCRATCH/err")" "herdr: workspace create refused: socket $STUB_SOCK is not a running herdr session"
 out=$(STUB_LABEL=Aldric STUB_WS='w7' h ensure_group Aldric "w7$S" 2>"$SCRATCH/err")
 eq  "1 and never when the socket is listed"                  "$(cat "$SCRATCH/err")" ''
 
@@ -556,6 +562,56 @@ nas "14 nor inside a herdr pane"                            "$( ( unset REEVE_HE
 has "14 as reeve-backend list prints it"                    "$( ( unset REEVE_HERDR_SOCKET; STUB_STATUS_OK=1 "$ROOT/bin/reeve-backend" list 2>/dev/null ) | grep '^herdr')" "no socket named, so dispatch"
 out=$(REEVE_GROUP_NO_CREATE=1 STUB_LABEL=Aldric h ensure_group Aldric "w7$S")
 eq  "14 a named socket still reuses a known group"          "$out" "w7$S"
+
+# A socket named, but not one a running session listens on: the scout's repro
+# named a throwaway one to isolate itself, and a hall pane carries
+# HERDR_SOCKET_PATH for hall's server. The default session, `live`, stands for
+# the liege's. Nothing that changes a server is sent anywhere.
+LIVE='{"sessions":[{"default":true,"name":"live","socket_path":"/LIVE/herdr.sock"}]}'
+TWO='{"sessions":[{"default":true,"name":"live","socket_path":"/LIVE/herdr.sock"},{"default":false,"name":"other","socket_path":"'"$SCRATCH"'/other.sock"}]}'
+# fake <fn> <args...>   h, as the repro: only HERDR_SOCKET_PATH, a throwaway one
+fake() { ( unset REEVE_HERDR_SOCKET REEVE_HERDR_SESSION; HERDR_SOCKET_PATH="$SCRATCH/fake.sock"; h "$@" ); }
+out=$(STUB_SESSIONS=$LIVE HERDR_ENV=1 fake ensure_group Aldric 2>"$SCRATCH/err"); rc=$?
+eq  "14 a throwaway socket: ensure_group makes nothing"     "$rc:$out:$(changed)" "1::"
+has "14 saying the socket is no running session"            "$(cat "$SCRATCH/err")" "herdr: workspace create refused: socket $SCRATCH/fake.sock is not a running herdr session, so it is not sent to the default session"
+nas "14 never the live session"                             "$(calls)" "--session live"
+out=$(STUB_SESSIONS=$LIVE fake relabel 'w7|w7:p9|w7:t9' Ghost 2>"$SCRATCH/err"); rc=$?
+eq  "14 nor does relabel rename a tab"                      "$rc:$(changed)" '1:'
+has "14 and says why"                                       "$(cat "$SCRATCH/err")" "herdr: tab rename refused: socket $SCRATCH/fake.sock is not a running herdr session"
+out=$(STUB_SESSIONS=$LIVE fake relabel 'w7|w7:p9' Ghost 2>/dev/null); rc=$?
+eq  "14 nor a workspace"                                    "$rc:$(changed)" '1:'
+fake kill 'w7|w7:p9|w7:t9' 2>/dev/null; rc=$?
+eq  "14 nor kill close one"                                 "$rc:$(changed)" '1:'
+( STUB_SESSIONS=$LIVE; unset HERDR_SOCKET_PATH REEVE_HERDR_SESSION; REEVE_HERDR_SOCKET="$SCRATCH/throwaway.sock"; h ensure_group Aldric ) 2>/dev/null; rc=$?
+eq  "14 REEVE_HERDR_SOCKET a throwaway one: the same"       "$rc:$(changed)" '1:'
+( STUB_SESSIONS=$LIVE; unset REEVE_HERDR_SOCKET REEVE_HERDR_SESSION; HERDR_SOCKET_PATH="$SCRATCH/fake.sock"; \
+  HERDR_ENV=1 HERDR_WORKSPACE_ID=w7 HERDR_TAB_ID=w7:t92 STUB_TABS='w7:t92'; : > "$LOG"; . "$ROOT/backends/herdr.sh"; reeve_backend_herdr_label_own Aldric ) 2>/dev/null; rc=$?
+eq  "14 nor is the reeve's own tab labelled"                "$rc:$(changed)" '1:'
+has "14 describe says a change will refuse"                 "$(STUB_SESSIONS=$LIVE fake describe)" "socket $SCRATCH/fake.sock is not a running herdr session, so dispatch, kill, relabel and deny will refuse"
+STUB_SESSIONS=$LIVE fake target_exists 'w7|w7:p9|w7:t9'; rc=$?
+eq  "14 a read still finds the default session"             "$rc" 0
+has "14 on it"                                              "$(calls)" "pane get w7:p9 --session live"
+
+# A socket a session other than the default listens on: every call, read or
+# write, goes to that session, never the default one.
+mine() { ( unset REEVE_HERDR_SOCKET REEVE_HERDR_SESSION; HERDR_SOCKET_PATH="$SCRATCH/other.sock"; h "$@" ); }
+out=$(STUB_SESSIONS=$TWO fake ensure_group Aldric 2>/dev/null); rc=$?
+eq  "14 two sessions, a throwaway socket: still nothing"    "$rc:$(changed)" '1:'
+out=$(STUB_SESSIONS=$TWO HERDR_WORKSPACE_ID=w7 STUB_WS='w7' mine ensure_group Aldric 2>/dev/null); rc=$?
+eq  "14 the named socket's session: its own workspace taken" "$rc:$out" "0:w7@$SCRATCH/other.sock"
+eq  "14 renamed there, not on the default session"          "$(changed)" "workspace rename w7 Aldric --session other"
+nas "14 nothing asked of the default session"               "$(calls)" "--session live"
+out=$(STUB_SESSIONS=$TWO mine relabel 'w7|w7:p9|w7:t9' Ghost); rc=$?
+eq  "14 relabel renames the tab on the named socket's session" "$rc:$(changed)" "0:tab rename w7:t9 Ghost --session other"
+ln -s "$SCRATCH/other.sock" "$SCRATCH/other-link.sock"
+out=$( ( unset REEVE_HERDR_SOCKET REEVE_HERDR_SESSION; HERDR_SOCKET_PATH="$SCRATCH/other-link.sock"; STUB_SESSIONS=$TWO h relabel 'w7|w7:p9|w7:t9' Ghost ) ); rc=$?
+eq  "14 a socket named through a link is the same server"   "$rc:$(changed)" "0:tab rename w7:t9 Ghost --session other"
+out=$( ( unset HERDR_SOCKET_PATH; REEVE_HERDR_SOCKET="$SCRATCH/other.sock" REEVE_HERDR_SESSION=live STUB_SESSIONS=$TWO h relabel 'w7|w7:p9|w7:t9' Ghost ) 2>"$SCRATCH/err" ); rc=$?
+eq  "14 REEVE_HERDR_SESSION naming another server refuses"  "$rc:$(changed)" '1:'
+has "14 saying both"                                        "$(cat "$SCRATCH/err")" "REEVE_HERDR_SESSION is live but socket $SCRATCH/other.sock is session other"
+STUB_SESSIONS=$TWO mine dismiss_dialog 'w7|w7:p9'; rc=$?
+eq  "14 deny sends its key to the named socket's session"   "$rc:$(changed)" "0:pane send-keys w7:p9 esc --session other"
+nas "14 and reads there too"                                "$(calls)" "--session live"
 
 # Dispatch, the real herdr backend over the stub. From a herdr pane it still
 # makes the hand's tab; from the stripped repro it makes nothing.

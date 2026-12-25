@@ -28,30 +28,94 @@ _h_reads() {
   return 1
 }
 
-# _h_may <args...>   0 when this call may be sent, else a refusal on stderr and
-# rc 1. A read may go to the default session, for a reeve outside herdr asking
-# after its hands. A call that changes the server goes only when a socket is
-# named, by $REEVE_HERDR_SOCKET or $HERDR_SOCKET_PATH (herdr sets it into its
-# own panes): a script run with herdr's variables stripped, a repro over a
-# throwaway home, means to reach no server, and the default session is the
-# liege's live one. That fallback, in hall.sh's copy of this file, made the
-# ghost workspaces. The call itself still names its server by --session, as
-# below: the socket is what says a server was meant at all.
-_h_may() {
-  _h_reads "$@" && return 0
-  [ -n "${REEVE_HERDR_SOCKET:-${HERDR_SOCKET_PATH:-}}" ] && return 0
-  echo "herdr: $1 ${2:-} refused: it changes the server and no socket is named, so it is not sent to the default session. set REEVE_HERDR_SOCKET, or run inside a herdr pane" >&2
-  return 1
+# _h_real <path>   <path> with its directory, and the file itself when it is a
+# link, resolved physically. A path that does not exist comes back as given.
+_h_real() {
+  local p=$1 d n=0
+  while [ -L "$p" ] && [ "$n" -lt 8 ]; do
+    d=$(readlink "$p") || break
+    case $d in /*) p=$d ;; *) p=$(dirname "$p")/$d ;; esac
+    n=$((n + 1))
+  done
+  d=$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P) || { printf '%s\n' "$p"; return 0; }
+  printf '%s/%s\n' "${d%/}" "$(basename "$p")"
 }
+
+# _h_sock_named   the socket named for this process: $REEVE_HERDR_SOCKET, else
+# $HERDR_SOCKET_PATH, which herdr sets into its own panes. Nothing when neither.
+_h_sock_named() { printf '%s\n' "${REEVE_HERDR_SOCKET:-${HERDR_SOCKET_PATH:-}}"; }
+
+# _h_ses_of <socket>   the session whose socket is <socket>, both compared as
+# physical paths, or nothing when no running session listens on it.
+_h_ses_of() {
+  local want n s
+  [ -n "$1" ] || return 0
+  want=$(_h_real "$1")
+  while IFS=$'\t' read -r n s; do
+    [ -n "$n" ] && [ -n "$s" ] || continue
+    [ "$s" = "$1" ] || [ "$(_h_real "$s")" = "$want" ] || continue
+    printf '%s\n' "$n"; return 0
+  done < <(herdr session list --json 2>/dev/null \
+    | jq -r '.sessions[]? | [.name // "", .socket_path // ""] | @tsv' 2>/dev/null)
+  return 0
+}
+
+# _h_ses_for <args...>   the session this call goes to, or a refusal on stderr
+# and rc 1.
+#
+# A read goes to $REEVE_HERDR_SESSION when set, else to the session listening
+# on the named socket, else to the default session, for a reeve outside herdr
+# asking after its hands.
+#
+# A call that changes the server goes only to the session listening on the
+# named socket. Not named: a script run with herdr's variables stripped, a
+# repro over a throwaway home, means to reach no server, and the default
+# session is the liege's live one. Named but no session listens on it: a repro
+# that named a throwaway socket to isolate itself, or a hall pane, which carries
+# HERDR_SOCKET_PATH for hall's own server. Either way the write is refused,
+# never sent to the default session: that fallback, in hall.sh's copy of this
+# file, made the ghost workspaces. $REEVE_HERDR_SESSION naming another session
+# than the socket's refuses too, since reads and writes would then go to two
+# servers.
+#
+# $_h_pin, set local by a caller that resolved its session up front, answers
+# every call with that session and asks herdr nothing.
+_h_ses_for() {
+  local sock ses
+  if [ -n "${_h_pin:-}" ]; then printf '%s\n' "$_h_pin"; return 0; fi
+  sock=$(_h_sock_named)
+  if _h_reads "$@"; then
+    if [ -n "${REEVE_HERDR_SESSION:-}" ]; then printf '%s\n' "$REEVE_HERDR_SESSION"; return 0; fi
+    ses=$(_h_ses_of "$sock")
+    [ -n "$ses" ] || ses=$(_h_session)
+    [ -n "$ses" ] || { echo "herdr: no running session" >&2; return 1; }
+    printf '%s\n' "$ses"; return 0
+  fi
+  if [ -z "$sock" ]; then
+    echo "herdr: $1 ${2:-} refused: it changes the server and no socket is named, so it is not sent to the default session. set REEVE_HERDR_SOCKET, or run inside a herdr pane" >&2
+    return 1
+  fi
+  ses=$(_h_ses_of "$sock")
+  if [ -z "$ses" ]; then
+    echo "herdr: $1 ${2:-} refused: socket $sock is not a running herdr session, so it is not sent to the default session. set REEVE_HERDR_SOCKET to a running server's socket, or run inside a herdr pane" >&2
+    return 1
+  fi
+  if [ -n "${REEVE_HERDR_SESSION:-}" ] && [ "$REEVE_HERDR_SESSION" != "$ses" ]; then
+    echo "herdr: $1 ${2:-} refused: REEVE_HERDR_SESSION is $REEVE_HERDR_SESSION but socket $sock is session $ses" >&2
+    return 1
+  fi
+  printf '%s\n' "$ses"
+}
+
+# _h_may <args...>   0 when this call may be sent, else the refusal and rc 1.
+_h_may() { _h_ses_for "$@" >/dev/null; }
 
 _h() {
   # Every call carries an explicit --session. Env-only session selection is
   # unreliable the moment a second herdr server is running, and picking the
   # wrong server means mutating panes that belong to someone else's work.
   local ses
-  _h_may "$@" || return 1
-  ses=$(_h_session)
-  [ -n "$ses" ] || { echo "herdr: no running session" >&2; return 1; }
+  ses=$(_h_ses_for "$@") || return 1
   local sub=$1; shift
   herdr "$sub" "$@" --session "$ses" 2>/dev/null
 }
@@ -152,18 +216,22 @@ reeve_backend_herdr_describe() {
   # says ok, but every call that changes it refuses (_h_may). Said here, on the
   # line reeve-backend list and reeve-doctor print, so ok is not read as
   # "dispatch will work".
-  local note=''
-  [ -n "${REEVE_HERDR_SOCKET:-}${HERDR_SOCKET_PATH:-}" ] \
-    || note='; no socket named, so dispatch, kill, relabel and deny will refuse: set REEVE_HERDR_SOCKET, or run inside a herdr pane'
+  local note='' sock
+  sock=$(_h_sock_named)
+  if [ -z "$sock" ]; then
+    note='; no socket named, so dispatch, kill, relabel and deny will refuse: set REEVE_HERDR_SOCKET, or run inside a herdr pane'
+  elif [ -z "$(_h_ses_of "$sock")" ]; then
+    note="; socket $sock is not a running herdr session, so dispatch, kill, relabel and deny will refuse"
+  fi
   printf 'herdr %s (session %s)%s\n' "$(herdr --version 2>/dev/null | awk '{print $NF}')" "$(_h_session)" "$note"
 }
 
-# _h_sock   the socket of the server _h talks to, or nothing. Workspace ids are
+# _h_sock   the socket of the server _h reads from, or nothing. Workspace ids are
 # short counters per server (w5 on one, w5 on another), so HERDR_WORKSPACE_ID
 # only names a workspace on this server when HERDR_SOCKET_PATH is this socket.
 _h_sock() {
   local ses
-  ses=$(_h_session); [ -n "$ses" ] || return 0
+  ses=$(_h_ses_for session list 2>/dev/null); [ -n "$ses" ] || return 0
   herdr session list --json 2>/dev/null \
     | jq -r --arg n "$ses" '.sessions[]? | select(.name == $n) | .socket_path // empty' 2>/dev/null | head -1
 }
@@ -221,7 +289,7 @@ reeve_backend_herdr_ensure_group() {
   shift; [ $# -gt 0 ] && shift
   sock=$(_h_sock)
   [ -n "$sock" ] || [ -n "${REEVE_GROUP_NO_CREATE:-}" ] \
-    || echo "herdr: session $(_h_session) lists no socket path, so no workspace can be reused and $label gets a new one" >&2
+    || echo "herdr: session $(_h_ses_for session list 2>/dev/null) lists no socket path, so no workspace can be reused and $label gets a new one" >&2
   if [ -n "${REEVE_GROUP_KEEP:-}" ] && out=$(_h_known_group "$label" "$known" "$sock" "$@" 2>/dev/null); then
     printf '%s\n' "$out"; return 0
   fi
@@ -450,11 +518,11 @@ reeve_backend_herdr_dismiss_dialog() {
   # spawn, the send itself. That narrows the window; it cannot close it, since
   # herdr has no conditional send.
   # Refused up front, before any read: the key is the call that changes the
-  # server, and a refusal after the reads would still have asked them.
+  # server, and a refusal after the reads would still have asked them. The
+  # reads then go to the session the key goes to.
   local pane a ses
-  _h_may pane send-keys || return 1
-  ses=$(_h_session)
-  local REEVE_HERDR_SESSION=$ses
+  ses=$(_h_ses_for pane send-keys) || return 1
+  local _h_pin=$ses
   pane=$(_h_pane "$1")
   _h_verified "$1" || { _h_refuse "$1"; return 1; }
   a=$(_h_attn_from_explain "$(_h agent explain "$pane" --json)")
@@ -521,7 +589,7 @@ reeve_backend_herdr_group_gone() {
   local tab ws out
   tab=$(_h_tab "$1"); [ -n "$tab" ] || return 1
   ws=$(_h_ws "$1"); [ -n "$ws" ] || return 1
-  out=$(herdr workspace get "$ws" --session "$(_h_session)" 2>&1 >/dev/null) && return 1
+  out=$(herdr workspace get "$ws" --session "$(_h_ses_for workspace get 2>/dev/null)" 2>&1 >/dev/null) && return 1
   [ "$(printf '%s' "$out" | jq -r '.error.code // empty' 2>/dev/null)" = workspace_not_found ]
 }
 
