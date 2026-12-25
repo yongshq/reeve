@@ -155,7 +155,14 @@ for c in 'x; pkill -f y' \
          'pgrep zsh |& while read p; do kill $p; done' \
          'for p in $(/usr/bin/pgrep zsh); do kill $p; done' \
          'for p in $(command pgrep zsh); do kill $p; done' \
-         'pgrep zsh | until ! read p; do kill $p; done'; do
+         'pgrep zsh | until ! read p; do kill $p; done' \
+         'pids=$(pgrep -f zsh); kill $pids' 'pids=$(lsof -ti:3000); kill $pids' \
+         'select p in $(pgrep zsh); do kill $p; break; done' \
+         'pids=`pgrep -f zsh`; kill $pids' 'pids=`lsof -ti:3000`; kill -9 $pids' \
+         'pids="$( pgrep -f zsh )"; kill "$pids"' 'pids=$(ps -axo pid,comm | awk "/zsh/{print \$1}"); kill $pids' \
+         'p=$(pidof zsh) && kill -HUP $p' 'p=$(fuser 3000/tcp 2>/dev/null); kill $p' \
+         'p=$(/usr/bin/pgrep zsh); kill $p' 'p=$(command pgrep zsh); kill $p' \
+         $'pids=$(pgrep -f zsh)\nkill $pids'; do
   judge "$c"; rc=$?
   eq "3 refuses: $c" "$rc" 2
 done
@@ -172,7 +179,10 @@ for c in 'kill "$p"' 'p=$!; kill -HUP "$p"' 'kill -15 "$p"' 'kill -- -"$pgid"' \
          'kill "$p"; sleep 1; pgrep -P $$' 'pgrep -f myserver && kill "$p"' 'pgrep -f x || kill "$p"' \
          'echo xargs; kill "$p"' 'lsof -ti :3000' 'fuser -v 3000/tcp' 'ps aux | grep zsh' \
          'git diff main...fix/x' 'pgrep x; kill "$p"' 'ps aux | grep zsh; kill "$p"' \
-         'lsof -i :4321 | grep LISTEN; kill "$p"'; do
+         'lsof -i :4321 | grep LISTEN; kill "$p"' \
+         'for p in $(pgrep -P $$); do echo $p; done' 'pids=$(pgrep -f zsh); echo $pids' \
+         'n=$(ps aux | wc -l); echo "$n"' 'echo `lsof -ti :3000`' 'p=$(cat "$pidfile"); kill "$p"' \
+         'kill "$p"; echo $(date)'; do
   judge "$c"; rc=$?
   eq "4 allows: $c" "$rc" 0
 done
