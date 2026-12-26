@@ -26,7 +26,9 @@
 #      rename; a crash restart, a new harness, is the reeve carried on alone
 #      in its workspace and refused where another live reeve sat down
 #      meanwhile, as is a reeve resumed back into a workspace another now
-#      holds; a newcomer in a gone reeve's pane is refused; records from
+#      holds; a newcomer in a gone reeve's pane is refused; a session
+#      with no name never outranks a live holder, however early its harness
+#      started, save a /clear of a named reeve's own harness; records from
 #      before the harness was recorded rank by when their pane was
 #  10. a harness stamp reads alike whatever the reader's zone and locale
 #  11. a harness another runs directly, no shell between, is its own
@@ -336,6 +338,8 @@ eq "9 the earlier harness is not refused, though its pane was recorded later" "0
 out=$(as y "$HY" w1:p2 w1 "$ADOPT" --mine 2>&1); rc=$?
 eq "9 the later harness is, whatever its stray seated says" "1" "$rc"
 has "9 by the earlier one" "$out" "reeve Aldric (session x) already holds this workspace"
+out=$(as xc "$HX" w1:p1 w1 bash -c '. "$1"; seat_rival' _ "$LIB"); rc=$?
+eq "9 an unnamed /clear of the earlier harness ranks by it, not after the later one" "1" "$rc"
 meta e9 Aldric x
 trail "w1:p1@$SOCK" x Aldric clear
 out=$(hook_in x2 clear | as x2 "$HX" w1:p1 w1 "$START")
@@ -483,6 +487,31 @@ eq "9 and takes no name by the claim" "" "$(cat "$(SESS c2)/name" 2>/dev/null)"
 as x "$HX" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
 eq "9 the holder adopts" "0" "$rc"
 as x "$HX" w1:p1 w1 "$BRIEF" t9f "$REPO" --office scout >/dev/null 2>&1; rc=$?
+eq "9 and briefs" "0" "$rc"
+
+# A plain claude already open in a workspace before a reeve sat down there is
+# no reeve: asking for a name later, by any form, never puts it ahead of the
+# reeve sitting, however early its harness started.
+fresh older-plain
+harness; HP=$H
+as p "$HP" w1:p2 w1 bash -c '. "$1"; session_touch' _ "$LIB"
+sleep 1
+harness; HX=$H
+out=$(as x "$HX" w1:p1 w1 "$N" 2>&1); rc=$?
+eq "9 a reeve sits down in a workspace an older plain claude is open in" "0 Aldric" "$rc $out"
+meta e9p Aldric x
+out=$(as p "$HP" w1:p2 w1 "$N" 2>&1); rc=$?
+eq "9 the older plain claude asking for a name gets none" "1" "$rc"
+has "9 told which reeve holds the workspace" "$out" "reeve Aldric (session x) already holds this workspace"
+out=$(as p "$HP" w1:p2 w1 "$N" claim Cole 2>&1); rc=$?
+eq "9 nor by a claim" "1" "$rc"
+has "9 by the reeve sitting" "$out" "reeve Aldric (session x) already holds this workspace"
+eq "9 nor by REEVE_NAME" "" "$(REEVE_NAME=Hugh as p "$HP" w1:p2 w1 bash -c '. "$1"; reeve_name' _ "$LIB" 2>/dev/null)"
+eq "9 it holds no name" "" "$(cat "$(SESS p)/name" 2>/dev/null)"
+as x "$HX" w1:p1 w1 "$ADOPT" e9p >/dev/null 2>&1; rc=$?
+eq "9 the reeve sitting adopts its own errand" "0" "$rc"
+eq "9 which stays its own" "x" "$(owner e9p)"
+as x "$HX" w1:p1 w1 "$BRIEF" t9p "$REPO" --office scout >/dev/null 2>&1; rc=$?
 eq "9 and briefs" "0" "$rc"
 
 # Two reeves an older version seated together, before either recorded a

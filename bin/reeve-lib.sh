@@ -1532,6 +1532,13 @@ place_store() {
 # other live reeve sits, and the rival, refused, where one does. A claude
 # nested in a live reeve's pane started after it, so it is the rival.
 #
+# The order is among named reeves only. A session with no name never outranks
+# a live holder, however early its harness started: a plain claude open in a
+# workspace before a reeve sat down there is no reeve, and becoming one later
+# never puts it ahead of the reeve already sitting. Unless a named record shares
+# its very harness, still running (the session its /clear replaced): it ranks
+# by that harness, the reeve carried on.
+#
 # Its workspace is the one its pane sits in (`workspace`), or the group its
 # hands open in (`group.<backend>`). A holder lets go at once when it is
 # provably gone whatever its harness: ended (session_ended), carried on by this
@@ -1543,8 +1550,9 @@ place_store() {
 # superseded or vacant (with no pane, while its heartbeat is fresh), ranked by
 # when its pane was recorded, so two reeves an older version seated together
 # never shut each other out. This session's own harness unknown: a live
-# harness in its pane holds it (fail closed), and it is ranked by its own pane
-# record, else after every seat already taken.
+# harness in its pane holds it (fail closed), and a named one is ranked by its
+# own pane record, else after every seat already taken; one with no name ranks
+# after every seat already taken.
 #
 # Never for a hand (REEVE_HAND), which is no reeve, and never in a plain
 # terminal: no pane, no workspace, nothing to seat.
@@ -1585,9 +1593,30 @@ pane_rank() {
   seat_rank_of "$t" 0
 }
 
+# harness_sharers <pid> <except sid>   "<seen> <granted> <sid>" of every
+# named record but <except sid> whose recorded harness is that very process,
+# still running: the sessions one harness ran, a /clear apart. Newest seen
+# first, then newest named. Nothing for no pid.
+harness_sharers() {
+  local pid=$1 me=$2 f d k sn g
+  case $pid in ''|*[!0-9]*) return 0 ;; esac
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    d=$(dirname "$f"); k=$(basename "$d")
+    [ "$k" = "$me" ] && continue
+    [ "$(harness_recorded "$k")" = "$pid" ] || continue
+    [ "$(harness_state "$k")" = alive ] || continue
+    sn=$(tr -dc '0-9' < "$d/seen" 2>/dev/null); g=$(name_granted "$k")
+    printf '%012d %012d %s\n' "${sn:-0}" "${g:-0}" "$k"
+  done <<HARNESS_SHARERS_EOF | sort -r
+$(grep -l . "$REEVE_HOME_D"/state/sessions/*/name 2>/dev/null)
+HARNESS_SHARERS_EOF
+}
+
 # seat_rival   "<sid> <name> pane|workspace" of the live reeve holding this
-# session's seat, rc 0, else nothing and rc 1. The same answer whether this
-# session holds a name or not: the seat is the harness, never the name.
+# session's seat, rc 0, else nothing and rc 1. A named session ranks by its
+# harness; one with no name after every holder, unless a named record shares
+# its live harness (the one its /clear replaced).
 seat_rival() {
   local me pane ws b mine rank f d k n kp kw kg how
   me=$(reeve_session); [ -n "$me" ] || return 1
@@ -1598,7 +1627,10 @@ seat_rival() {
   b=herdr; [ "${HALL_ENV:-}" = 1 ] && b=hall
   mine=$(harness_pid)
   rank=''
-  [ -n "$mine" ] && rank=$(harness_rank "$mine")
+  if [ -z "$(session_name "$me")" ] && [ -z "$(harness_sharers "$mine" "$me")" ]; then
+    rank=$(seat_rank_of 999999999999 9999999999)
+  fi
+  [ -n "$rank" ] || { [ -n "$mine" ] && rank=$(harness_rank "$mine"); }
   [ -n "$rank" ] || rank=$(pane_rank "$me")
   [ -n "$rank" ] || rank=$(seat_rank_of "$(date +%s)" 9999999999)
   while IFS= read -r f; do

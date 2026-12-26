@@ -33,8 +33,10 @@
 # with no name yet, in a pane or workspace another live reeve holds, gets none
 # from any form: a second claude started inside a live reeve's pane, its
 # harness still running, is a rival now, not that reeve carried on. The seat
-# is the running harness, and of two the one started first holds it
-# (seat_rival in reeve-lib.sh): a /clear keeps the harness and so the seat; a
+# is the running harness: among named reeves the earliest-started live harness
+# holds it, and a session with no name never outranks a live holder, however
+# early its harness started (seat_rival in reeve-lib.sh): a /clear keeps the
+# harness and so the seat; a
 # restart or a `claude --resume` is a new harness, the reeve carried on where
 # no other live reeve sits, and refused where one does. The refusal says which
 # reeve holds the seat, by name and session, and to start the new reeve in

@@ -477,9 +477,11 @@ Read, in order:
    The refusal names the reeve that holds the seat, by name and session. Tell the liege that, and
    to start the new reeve in another workspace; never route around it. The seat is the running
    harness: a reeve holds its pane and its workspace while its harness process (its Claude
-   program) runs, however quiet it has been, and of two that would sit together, the one whose
-   harness started first holds it. A `/clear` keeps the same process, so it keeps the seat, name
-   and errands, and so does a rename. A restart after an exit or a crash, or `claude --resume`,
+   program) runs, however quiet it has been. Among named reeves that would sit together, the one
+   whose live harness started first holds it, a tab moved into another reeve's workspace
+   included; a session with no name never outranks a live holder, however early its harness
+   started, so a plain claude already open there that later asks for a name is refused. A
+   `/clear` keeps the same process, so it keeps the seat, name and errands, and so does a rename. A restart after an exit or a crash, or `claude --resume`,
    in its pane or a new one, is a new process: it carries the reeve on, name and errands, where no
    other live reeve sits, and is refused where one sat down while it was down, which keeps the
    spot. A second claude started inside a live reeve's pane is the rival. A seat frees at once
