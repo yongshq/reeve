@@ -29,9 +29,11 @@
 #      holds, and told at its start to close to carry the reeve on
 #      elsewhere; a newcomer in a gone reeve's pane is refused; a session
 #      with no name never outranks a live holder, however early its harness
-#      started, save a /clear of a named reeve's own harness or of one that
-#      recorded none; a refusal names the newest session of the holder's
-#      harness, and a resumed earlier session of the holder is told to close;
+#      started, save a /clear of a named reeve's own harness (a pre-upgrade
+#      reeve's /clear beside another is refused, an accepted limit, and one
+#      returning after another sat down is refused too); a refusal names the
+#      newest session of the holder's harness, and a resumed earlier session
+#      of the holder is told to close;
 #      records from before the harness was recorded rank by when their pane was
 #  10. a harness stamp reads alike whatever the reader's zone and locale
 #  11. a harness another runs directly, no shell between, is its own
@@ -99,9 +101,9 @@ as() {
       HERDR_WORKSPACE_ID="$ws" "$@"
   fi
 }
-hook_in() { # hook_in <sid> <source>
-  python3 -c 'import json, sys; print(json.dumps({"session_id": sys.argv[1], "source": sys.argv[2], "cwd": sys.argv[3], "hook_event_name": "SessionStart", "transcript_path": "/x.jsonl"}))' \
-    "$1" "$2" "$SCRATCH/work"
+hook_in() { # hook_in <sid> <source> [<event> <reason>]
+  python3 -c 'import json, sys; print(json.dumps({"session_id": sys.argv[1], "source": sys.argv[2], "cwd": sys.argv[3], "hook_event_name": sys.argv[4], "reason": sys.argv[5], "transcript_path": "/x.jsonl"}))' \
+    "$1" "$2" "$SCRATCH/work" "${3:-SessionStart}" "${4:-}"
 }
 sys_of() { printf '%s' "$1" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("systemMessage", ""))' 2>/dev/null; }
 ctx_of() { printf '%s' "$1" | python3 -c 'import json, sys; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])' 2>/dev/null; }
@@ -543,8 +545,9 @@ hasnt "9 never the one its /clear replaced" "$out" "(session a)"
 
 # A pre-upgrade pair (PU): Aldric seated before its record held a harness,
 # Bran later in another pane of its workspace, neither recorded one. Aldric's
-# /clear ranks by its own harness, started before Bran's pane was recorded,
-# not after every holder: it keeps the name, not lose it to Bran.
+# /clear, with no name yet and no named record on its harness, ranks after
+# every holder, so Bran keeps the workspace: a limit the liege accepted, gone
+# once each has run on a version that records its harness.
 fresh pu-clear
 harness; HA=$H
 sleep 1
@@ -553,13 +556,57 @@ mkrec y Bran w1:p2 w1 "$(date +%s)"
 eq "9 PU: the pre-upgrade predecessor recorded no harness" "unknown" \
    "$(bash -c '. "$1"; harness_state x' _ "$LIB")"
 out=$(as z "$HA" w1:p1 w1 "$N" 2>&1); rc=$?
-eq "9 PU: its /clear, harness started before the other's pane, keeps the name" "0 Aldric" "$rc $out"
-hasnt "9 PU: not refused by the reeve seated after it" "$out" "reeve Bran"
-harness; HN=$H
-out=$(as n "$HN" w1:p1 w1 "$N" 2>&1); rc=$?
-eq "9 PU: a claude nested in that pane afterwards is still refused" "1" "$rc"
-has "9 PU: told it is not a reeve here" "$out" "not a reeve here"
-eq "9 PU: and takes no name" "" "$(cat "$(SESS n)/name" 2>/dev/null)"
+eq "9 PU: its /clear is refused, the accepted limit" "1" "$rc"
+has "9 PU: naming the reeve seated after it" "$out" "reeve Bran (session y) already holds this workspace"
+eq "9 PU: and takes no name" "" "$(cat "$(SESS z)/name" 2>/dev/null)"
+
+# A pre-upgrade reeve that exited (PUE): a plain claude opened in its pane
+# afterwards, its harness started before Bran sat down in that workspace,
+# never ranks ahead of Bran by asking for a name, and Bran keeps adopting.
+fresh pu-exit
+as x '' w1:p1 w1 "$N" >/dev/null 2>&1
+meta e9u Aldric x
+hook_in x clear SessionEnd prompt_input_exit | as x '' w1:p1 w1 "$ROOT/bin/reeve-session-end"
+eq "9 PUE: the pre-upgrade reeve recorded no harness" "unknown" \
+   "$(bash -c '. "$1"; harness_state x' _ "$LIB")"
+harness; HZ=$H
+as z "$HZ" w1:p1 w1 bash -c '. "$1"; session_touch' _ "$LIB"
+sleep 1.1
+harness; HY=$H
+eq "9 PUE: Bran sits down in that workspace" "Bran" "$(as y "$HY" w1:p2 w1 "$N" set Bran 2>/dev/null)"
+out=$(as z "$HZ" w1:p1 w1 "$N" 2>&1); rc=$?
+eq "9 PUE: the plain claude in the old pane is refused" "1" "$rc"
+has "9 PUE: naming Bran" "$out" "reeve Bran (session y) already holds this workspace"
+eq "9 PUE: and takes no name" "" "$(cat "$(SESS z)/name" 2>/dev/null)"
+as z "$HZ" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 PUE: it adopts nothing" "1" "$rc"
+as y "$HY" w1:p2 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 PUE: Bran still adopts" "0" "$rc"
+out=$(as y "$HY" w1:p2 w1 "$BRIEF" e9ub "$REPO" --office scout 2>&1); rc=$?
+eq "9 PUE: and still briefs" "0" "$rc"
+
+# The same, the returning reeve taken up by its own resume (PUEH): the plain
+# claude offered Aldric's trail says resume after Bran sat down. It is
+# refused, told who holds the workspace, and Bran keeps adopting.
+fresh pu-exit-resume
+printf '3600\n' > "$REEVE_HOME/config/resume-window"
+as x '' w1:p1 w1 "$N" >/dev/null 2>&1
+meta e9h Aldric x
+hook_in x clear SessionEnd prompt_input_exit | as x '' w1:p1 w1 "$ROOT/bin/reeve-session-end"
+harness; HZ=$H
+out=$(hook_in z startup | as z "$HZ" w1:p1 w1 "$START")
+has "9 PUEH: the plain claude in its pane is offered the resume" "$(sys_of "$out")" "Aldric was here"
+as z "$HZ" w1:p1 w1 bash -c '. "$1"; session_touch' _ "$LIB"
+sleep 1.1
+harness; HY=$H
+eq "9 PUEH: Bran sits down in that workspace" "Bran" "$(as y "$HY" w1:p2 w1 "$N" set Bran 2>/dev/null)"
+out=$(as z "$HZ" w1:p1 w1 "$START" --resume "$SCRATCH/work" 2>&1); rc=$?
+eq "9 PUEH: the resume is refused" "1" "$rc"
+has "9 PUEH: naming Bran" "$out" "reeve Bran (session y) already holds this workspace"
+eq "9 PUEH: and takes no name" "" "$(cat "$(SESS z)/name" 2>/dev/null)"
+eq "9 PUEH: the errand is not taken" "x" "$(owner e9h)"
+as y "$HY" w1:p2 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 PUEH: Bran still adopts" "0" "$rc"
 
 # A `claude --resume` of a reeve's pre-/clear session while its /clear still
 # runs (OLD): the reeve already carries on as the /clear, so the resumed

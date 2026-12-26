@@ -1536,10 +1536,8 @@ place_store() {
 # a live holder, however early its harness started: a plain claude open in a
 # workspace before a reeve sat down there is no reeve, and becoming one later
 # never puts it ahead of the reeve already sitting. Unless a named record shares
-# its very harness, still running (the session its /clear replaced), or the
-# named reeve last on its very pane recorded no harness (a /clear of a reeve
-# seated before the record existed): it ranks by its own harness, the reeve
-# carried on.
+# its very harness, still running (the session its /clear replaced): it ranks
+# by that harness, the reeve carried on.
 #
 # Its workspace is the one its pane sits in (`workspace`), or the group its
 # hands open in (`group.<backend>`). A holder lets go at once when it is
@@ -1619,12 +1617,11 @@ HARNESS_SHARERS_EOF
 # seat_rival   "<sid> <name> pane|workspace" of the live reeve holding this
 # session's seat, rc 0, else nothing and rc 1. A named session ranks by its
 # harness; one with no name after every holder, unless a named record shares
-# its live harness (the one its /clear replaced) or the named reeve last on
-# this very pane recorded no harness (a /clear of a reeve seated before the
-# record existed). The session reported is the newest of those its holder's
-# harness ran, so a /clear's predecessor is never named in its place.
+# its live harness (the one its /clear replaced). The session reported is the
+# newest of those its holder's harness ran, so a /clear's predecessor is never
+# named in its place.
 seat_rival() {
-  local me pane ws b mine rank f d k n kp kw kg how kh top pred
+  local me pane ws b mine rank f d k n kp kw kg how kh top
   me=$(reeve_session); [ -n "$me" ] || return 1
   [ -z "${REEVE_HAND:-}" ] || return 1
   pane=$(reeve_pane); ws=$(reeve_workspace)
@@ -1634,11 +1631,7 @@ seat_rival() {
   mine=$(harness_pid)
   rank=''
   if [ -z "$(session_name "$me")" ] && [ -z "$(harness_sharers "$mine" "$me")" ]; then
-    pred=''
-    [ -n "$pane" ] && pred=$(pane_predecessor "$me" | cut -d' ' -f1)
-    if [ -z "$pred" ] || [ "$(harness_state "$pred")" != unknown ]; then
-      rank=$(seat_rank_of 999999999999 9999999999)
-    fi
+    rank=$(seat_rank_of 999999999999 9999999999)
   fi
   [ -n "$rank" ] || { [ -n "$mine" ] && rank=$(harness_rank "$mine"); }
   [ -n "$rank" ] || rank=$(pane_rank "$me")
