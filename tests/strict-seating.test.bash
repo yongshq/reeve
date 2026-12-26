@@ -26,7 +26,8 @@
 #      rename; a crash restart, a new harness, is the reeve carried on alone
 #      in its workspace and refused where another live reeve sat down
 #      meanwhile, as is a reeve resumed back into a workspace another now
-#      holds; a newcomer in a gone reeve's pane is refused; a session
+#      holds, and told at its start to close to carry the reeve on
+#      elsewhere; a newcomer in a gone reeve's pane is refused; a session
 #      with no name never outranks a live holder, however early its harness
 #      started, save a /clear of a named reeve's own harness; records from
 #      before the harness was recorded rank by when their pane was
@@ -431,6 +432,16 @@ eq "9 and briefs" "0" "$rc"
 harness; HX3=$H
 out=$(hook_in x resume | as x "$HX3" w1:p3 w1 "$START")
 hasnt "9 claude --resume of the first in its workspace is offered nothing" "$out" "was here"
+has "9 its start is told, on screen, who holds the workspace" "$(sys_of "$out")" "Not a reeve here: reeve Bran"
+has "9 and to close it to carry Aldric on elsewhere" "$(sys_of "$out")" "Close this session to carry Aldric on in another workspace"
+has "9 and in its context, by session" "$(ctx_of "$out")" "reeve Bran (session y) already holds this workspace"
+has "9 the context says so too" "$(ctx_of "$out")" "close this session to carry Aldric on in another workspace"
+out=$(as x "$HX3" w1:p3 w1 "$START" --resume "$SCRATCH/work" 2>&1); rc=$?
+eq "9 its --resume refuses" "1" "$rc"
+has "9 by the seat, not as nothing to resume" "$out" "reeve Bran (session y) already holds this workspace"
+has "9 saying how to carry it on" "$out" "close this session to carry Aldric on in another workspace"
+as x "$HX3" w1:p3 w1 "$START" --check "$SCRATCH/work" >/dev/null 2>&1; rc=$?
+eq "9 and no resume is routed to it" "1" "$rc"
 out=$(as x "$HX3" w1:p3 w1 "$ADOPT" --mine 2>&1); rc=$?
 eq "9 and adopts nothing, though it holds the name" "1" "$rc"
 has "9 refused by the reeve seated while it was down" "$out" "reeve Bran (session y) already holds this workspace"

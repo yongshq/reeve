@@ -42,7 +42,10 @@
 # session which reeve holds the seat and to start a new reeve in another
 # workspace. A /clear in the reeve's own pane, the same harness, is that reeve
 # carried on, never refused; a restart, a new harness, is too where no other
-# live reeve sits, and refused where one sat down while it was down.
+# live reeve sits, and refused where one sat down while it was down. A named
+# reeve's own session so refused (`claude --resume`) is told so whether or not
+# a trail is here, and to close this session to carry that reeve on in another
+# workspace.
 # Found by file name before any python runs, so a hand (REEVE_HAND) or any
 # session with no trail here exits having paid for nothing.
 #
@@ -438,6 +441,27 @@ log() { hook_log session-start "${sid:--}" "$1"; }
 # quit <why>   nothing to take: silent as a hook, said by --resume, rc 1 for --check
 quit() { case $mode in resume) die "$1" ;; check) exit 1 ;; esac; exit 0; }
 
+# seat_refused <seat_rival line> [<own name>]   strict seating refuses this
+# session: rc 1 for --check, said by --resume, told to the session as a hook,
+# then exit. <own name>: the reeve this session already is, resumed where
+# another holds the seat, told it carries on elsewhere once this one closes.
+seat_refused() {
+  local seat=$1 own=${2:-} why more=''
+  why=$(seat_refusal "$seat")
+  [ -n "$own" ] && more=" close this session to carry $own on in another workspace."
+  case $mode in
+    check) exit 1 ;;
+    resume) die "$why${more:+.$more}" ;;
+  esac
+  log "nothing offered: $why"
+  command -v python3 >/dev/null 2>&1 || { log 'python3 not on PATH'; exit 0; }
+  python3 -c 'import json, sys; print(json.dumps({"systemMessage": sys.argv[1], "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": sys.argv[2]}}))' \
+    "Not a reeve here: reeve $(printf '%s' "$seat" | cut -d' ' -f2) already holds this $(printf '%s' "$seat" | cut -d' ' -f3). Start a new reeve in another workspace.${more:+ Close this session to carry $own on in another workspace.}" \
+    "Strict seating: $why. This session is not a reeve: it takes no reeve name, adopts, briefs and dispatches no errands, and is offered no resume. Do not run reeve-name, reeve-adopt, reeve-brief, reeve-dispatch or reeve-session-start --resume here; if the liege wants a reeve, tell them which reeve holds this seat and to start the new one in another workspace.$more" \
+    || log 'could not write the seat refusal'
+  exit 0
+}
+
 # open_block <transcript>...   what the last reply before the reset left open,
 # labelled, for the context, the carry's result and --owed alike: verbatim, or
 # one plain line saying it left nothing open in writing.
@@ -732,6 +756,12 @@ if [ "$mode" = hook ]; then
   # A reeve's own session come back: it is here, said by its heartbeat, before
   # anything reads one.
   [ "$source" = resume ] && [ -n "$(session_name "$sid")" ] && REEVE_SESSION=$sid session_touch
+  # Strict seating for that reeve: resumed where another live reeve now holds
+  # the seat, it is told so here, trail or none, before the cheap exit below.
+  if [ "$source" = resume ] && own=$(session_name "$sid") && [ -n "$own" ] \
+      && seat=$(REEVE_SESSION=$sid seat_rival); then
+    seat_refused "$seat" "$own"
+  fi
   # The cheap exit every other session on the machine takes: no trail here,
   # none naming it, no reeve last in this pane, found by name and text alone.
   cwd=$(hook_field "$input" cwd); [ -n "$cwd" ] || cwd=$PWD
@@ -779,6 +809,11 @@ else
   # This session already carried the reeve on (its own /clear took the trail,
   # or an earlier --resume did): no trail is left because this session took
   # it, so "nothing to resume" would read as the reeve and its hands gone.
+  # A reeve's own session, named, where another live reeve holds the seat:
+  # that, not "nothing to resume".
+  if [ -z "$f$pred" ] && own=$(session_name "$sid") && [ -n "$own" ] && seat=$(seat_rival); then
+    seat_refused "$seat" "$own"
+  fi
   if [ -z "$f$pred" ] && [ "$mode" = resume ] && line=$(already_carried); then
     printf '%s\n' "$line"
     exit 0
@@ -807,16 +842,7 @@ same=no
 # this workspace, its harness started before this one's. Nothing is offered, routed or taken, and this session is told
 # who holds the seat; the trail stays for the reeve it belongs to.
 if seat=$(REEVE_SESSION=$sid seat_rival); then
-  case $mode in
-    check) exit 1 ;;
-    resume) die "$(seat_refusal "$seat")" ;;
-  esac
-  log "nothing offered: $(seat_refusal "$seat")"
-  python3 -c 'import json, sys; print(json.dumps({"systemMessage": sys.argv[1], "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": sys.argv[2]}}))' \
-    "Not a reeve here: reeve $(printf '%s' "$seat" | cut -d' ' -f2) already holds this $(printf '%s' "$seat" | cut -d' ' -f3). Start a new reeve in another workspace." \
-    "Strict seating: $(seat_refusal "$seat"). This session is not a reeve: it takes no reeve name, adopts, briefs and dispatches no errands, and is offered no resume. Do not run reeve-name, reeve-adopt, reeve-brief, reeve-dispatch or reeve-session-start --resume here; if the liege wants a reeve, tell them which reeve holds this seat and to start the new one in another workspace." \
-    || log 'could not write the seat refusal'
-  exit 0
+  seat_refused "$seat" "$(session_name "$sid")"
 fi
 
 now=$(date +%s); age=$((now - ended))
