@@ -36,13 +36,12 @@
 # is the running harness: among named reeves the earliest-started live harness
 # holds it, and a session with no name never outranks a live holder, however
 # early its harness started (seat_rival in reeve-lib.sh): a /clear keeps the
-# harness and so the seat; a
-# restart or a `claude --resume` is a new harness, the reeve carried on where
-# no other live reeve sits, and refused where one does. The refusal says which
-# reeve holds the seat, by name and session, and to start the new reeve in
-# another workspace. set is the liege's: it may still rename the reeve that
-# holds the seat, which keeps it, never seat a second one. A hand is no reeve
-# and is never refused; a plain terminal has no seat.
+# harness and so the seat; a restart or a `claude --resume` is a new harness,
+# the reeve carried on where no other live reeve sits, and refused where one
+# does. The refusal says which reeve holds the seat, by name and session, and
+# to start the new reeve in another workspace. set is the liege's: it may still
+# rename the reeve that holds the seat, which keeps it, never seat a second
+# one. A hand is no reeve and is never refused; a plain terminal has no seat.
 #
 # The pool never offers a name that still owns something: an errand in flight,
 # an undelivered wake, or a trail inside config/resume-window.

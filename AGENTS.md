@@ -481,13 +481,14 @@ Read, in order:
    whose live harness started first holds it, a tab moved into another reeve's workspace
    included; a session with no name never outranks a live holder, however early its harness
    started, so a plain claude already open there that later asks for a name is refused. A
-   `/clear` keeps the same process, so it keeps the seat, name and errands, and so does a rename. A restart after an exit or a crash, or `claude --resume`,
-   in its pane or a new one, is a new process: it carries the reeve on, name and errands, where no
-   other live reeve sits, and is refused where one sat down while it was down, which keeps the
-   spot. A second claude started inside a live reeve's pane is the rival. A seat frees at once
-   when its harness is gone, its server's socket is gone or its session ended. A reeve from before
-   harnesses were recorded holds its workspace while its pane is open, as it did. A hand is never
-   a reeve and never refused; a plain terminal has no seat.
+   `/clear` keeps the same process, so it keeps the seat, name and errands, and so does a rename. A
+   restart after an exit or a crash, or `claude --resume`, in its pane or a new one, is a new
+   process: it carries the reeve on, name and errands, where no other live reeve sits, and is
+   refused where one sat down while it was down, which keeps the spot. A second claude started
+   inside a live reeve's pane is the rival. A seat frees at once when its harness is gone, its
+   server's socket is gone or its session ended. A reeve from before harnesses were recorded holds
+   its workspace while its pane is open, as it did. A hand is never a reeve and never refused; a
+   plain terminal has no seat.
 3. `$REEVE_HOME/liege.md`, `$REEVE_HOME/manors.md`, and `manors/<manor>.md` for the manor in hand.
 4. `bin/reeve-status --all` for anything still in flight, then `bin/reeve-status --orphans`. A
    reset gives you a new session id, so errands the last reeve briefed are no longer yours to
