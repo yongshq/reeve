@@ -1616,9 +1616,11 @@ HARNESS_SHARERS_EOF
 # seat_rival   "<sid> <name> pane|workspace" of the live reeve holding this
 # session's seat, rc 0, else nothing and rc 1. A named session ranks by its
 # harness; one with no name after every holder, unless a named record shares
-# its live harness (the one its /clear replaced).
+# its live harness (the one its /clear replaced). The session reported is the
+# newest of those its holder's harness ran, so a /clear's predecessor is never
+# named in its place.
 seat_rival() {
-  local me pane ws b mine rank f d k n kp kw kg how
+  local me pane ws b mine rank f d k n kp kw kg how kh top
   me=$(reeve_session); [ -n "$me" ] || return 1
   [ -z "${REEVE_HAND:-}" ] || return 1
   pane=$(reeve_pane); ws=$(reeve_workspace)
@@ -1649,6 +1651,13 @@ seat_rival() {
     fi
     [ -n "$how" ] || continue
     seat_holds "$k" "$how" "$mine" "$rank" || continue
+    if [ "$(harness_state "$k")" = alive ]; then
+      kh=$(harness_recorded "$k")
+      top=$(harness_sharers "$kh" "$me" | head -n 1 | cut -d' ' -f3)
+      if [ -n "$top" ] && [ "$top" != "$k" ] && [ -n "$(session_name "$top")" ]; then
+        k=$top; n=$(session_name "$top")
+      fi
+    fi
     printf '%s %s %s\n' "$k" "$n" "$how"
     return 0
   done <<SEAT_RIVAL_EOF

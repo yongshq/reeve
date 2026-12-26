@@ -29,8 +29,9 @@
 #      holds, and told at its start to close to carry the reeve on
 #      elsewhere; a newcomer in a gone reeve's pane is refused; a session
 #      with no name never outranks a live holder, however early its harness
-#      started, save a /clear of a named reeve's own harness; records from
-#      before the harness was recorded rank by when their pane was
+#      started, save a /clear of a named reeve's own harness; a refusal names
+#      the newest session of the holder's harness; records from before the
+#      harness was recorded rank by when their pane was
 #  10. a harness stamp reads alike whatever the reader's zone and locale
 #  11. a harness another runs directly, no shell between, is its own
 #  12. a session refused a seat briefs and dispatches nothing
@@ -524,6 +525,20 @@ eq "9 the reeve sitting adopts its own errand" "0" "$rc"
 eq "9 which stays its own" "x" "$(owner e9p)"
 as x "$HX" w1:p1 w1 "$BRIEF" t9p "$REPO" --office scout >/dev/null 2>&1; rc=$?
 eq "9 and briefs" "0" "$rc"
+
+# A refusal names the newest session the holder's harness ran, never the one
+# its /clear replaced.
+fresh clear-holder
+harness; HA=$H
+as a "$HA" w1:p1 w1 "$N" >/dev/null 2>&1
+printf '%s\n' $(( $(date +%s) - 60 )) > "$(SESS a)/seen"
+out=$(as z "$HA" w1:p1 w1 "$N" 2>&1); rc=$?
+eq "9 a /clear under the same harness keeps the name" "0 Aldric" "$rc $out"
+harness; HC=$H
+out=$(as c "$HC" w1:p2 w1 "$N" 2>&1); rc=$?
+eq "9 a newcomer in its workspace is refused" "1" "$rc"
+has "9 naming the live session" "$out" "reeve Aldric (session z) already holds this workspace"
+hasnt "9 never the one its /clear replaced" "$out" "(session a)"
 
 # Two reeves an older version seated together, before either recorded a
 # harness, and this one's own unknown: ranked by when each pane was recorded,
