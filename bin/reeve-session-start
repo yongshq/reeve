@@ -445,10 +445,22 @@ quit() { case $mode in resume) die "$1" ;; check) exit 1 ;; esac; exit 0; }
 # session: rc 1 for --check, said by --resume, told to the session as a hook,
 # then exit. <own name>: the reeve this session already is, resumed where
 # another holds the seat, told it carries on elsewhere once this one closes.
+# Held by that very reeve (a `claude --resume` of the session its /clear
+# replaced, while the /clear still runs): an earlier session of it, told to
+# close, since the reeve already carries on as the holder.
 seat_refused() {
-  local seat=$1 own=${2:-} why more=''
-  why=$(seat_refusal "$seat")
-  [ -n "$own" ] && more=" close this session to carry $own on in another workspace."
+  local seat=$1 own=${2:-} why more='' hk hn sys ctx
+  hk=${seat%% *}; hn=$(printf '%s' "$seat" | cut -d' ' -f2)
+  if [ -n "$own" ] && [ "$hn" = "$own" ]; then
+    why="not a reeve here: this is an earlier session of reeve $own, which runs as session $hk, so this session takes no name and no errands. close this session"
+    sys="Not a reeve here: this is an earlier session of reeve $own, which runs as session $hk. Close this session."
+    ctx="Strict seating: $why. This session is not a reeve: it takes no reeve name, adopts, briefs and dispatches no errands, and is offered no resume. Do not run reeve-name, reeve-adopt, reeve-brief, reeve-dispatch or reeve-session-start --resume here; tell the liege that reeve $own already carries on as session $hk and to close this one."
+  else
+    why=$(seat_refusal "$seat")
+    [ -n "$own" ] && more=" close this session to carry $own on in another workspace."
+    sys="Not a reeve here: reeve $hn already holds this $(printf '%s' "$seat" | cut -d' ' -f3). Start a new reeve in another workspace.${more:+ Close this session to carry $own on in another workspace.}"
+    ctx="Strict seating: $why. This session is not a reeve: it takes no reeve name, adopts, briefs and dispatches no errands, and is offered no resume. Do not run reeve-name, reeve-adopt, reeve-brief, reeve-dispatch or reeve-session-start --resume here; if the liege wants a reeve, tell them which reeve holds this seat and to start the new one in another workspace.$more"
+  fi
   case $mode in
     check) exit 1 ;;
     resume) die "$why${more:+.$more}" ;;
@@ -456,9 +468,7 @@ seat_refused() {
   log "nothing offered: $why"
   command -v python3 >/dev/null 2>&1 || { log 'python3 not on PATH'; exit 0; }
   python3 -c 'import json, sys; print(json.dumps({"systemMessage": sys.argv[1], "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": sys.argv[2]}}))' \
-    "Not a reeve here: reeve $(printf '%s' "$seat" | cut -d' ' -f2) already holds this $(printf '%s' "$seat" | cut -d' ' -f3). Start a new reeve in another workspace.${more:+ Close this session to carry $own on in another workspace.}" \
-    "Strict seating: $why. This session is not a reeve: it takes no reeve name, adopts, briefs and dispatches no errands, and is offered no resume. Do not run reeve-name, reeve-adopt, reeve-brief, reeve-dispatch or reeve-session-start --resume here; if the liege wants a reeve, tell them which reeve holds this seat and to start the new one in another workspace.$more" \
-    || log 'could not write the seat refusal'
+    "$sys" "$ctx" || log 'could not write the seat refusal'
   exit 0
 }
 

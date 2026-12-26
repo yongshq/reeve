@@ -29,9 +29,10 @@
 #      holds, and told at its start to close to carry the reeve on
 #      elsewhere; a newcomer in a gone reeve's pane is refused; a session
 #      with no name never outranks a live holder, however early its harness
-#      started, save a /clear of a named reeve's own harness; a refusal names
-#      the newest session of the holder's harness; records from before the
-#      harness was recorded rank by when their pane was
+#      started, save a /clear of a named reeve's own harness or of one that
+#      recorded none; a refusal names the newest session of the holder's
+#      harness, and a resumed earlier session of the holder is told to close;
+#      records from before the harness was recorded rank by when their pane was
 #  10. a harness stamp reads alike whatever the reader's zone and locale
 #  11. a harness another runs directly, no shell between, is its own
 #  12. a session refused a seat briefs and dispatches nothing
@@ -539,6 +540,63 @@ out=$(as c "$HC" w1:p2 w1 "$N" 2>&1); rc=$?
 eq "9 a newcomer in its workspace is refused" "1" "$rc"
 has "9 naming the live session" "$out" "reeve Aldric (session z) already holds this workspace"
 hasnt "9 never the one its /clear replaced" "$out" "(session a)"
+
+# A pre-upgrade pair (PU): Aldric seated before its record held a harness,
+# Bran later in another pane of its workspace, neither recorded one. Aldric's
+# /clear ranks by its own harness, started before Bran's pane was recorded,
+# not after every holder: it keeps the name, not lose it to Bran.
+fresh pu-clear
+harness; HA=$H
+sleep 1
+mkrec x Aldric w1:p1 w1 $(( $(date +%s) - 3600 ))
+mkrec y Bran w1:p2 w1 "$(date +%s)"
+eq "9 PU: the pre-upgrade predecessor recorded no harness" "unknown" \
+   "$(bash -c '. "$1"; harness_state x' _ "$LIB")"
+out=$(as z "$HA" w1:p1 w1 "$N" 2>&1); rc=$?
+eq "9 PU: its /clear, harness started before the other's pane, keeps the name" "0 Aldric" "$rc $out"
+hasnt "9 PU: not refused by the reeve seated after it" "$out" "reeve Bran"
+harness; HN=$H
+out=$(as n "$HN" w1:p1 w1 "$N" 2>&1); rc=$?
+eq "9 PU: a claude nested in that pane afterwards is still refused" "1" "$rc"
+has "9 PU: told it is not a reeve here" "$out" "not a reeve here"
+eq "9 PU: and takes no name" "" "$(cat "$(SESS n)/name" 2>/dev/null)"
+
+# A `claude --resume` of a reeve's pre-/clear session while its /clear still
+# runs (OLD): the reeve already carries on as the /clear, so the resumed
+# session is told it is an earlier session of that reeve and to close, never
+# to carry the reeve on elsewhere. A newcomer is then told the /clear, not the
+# resumed session seen afresh (OLD2): the newest named, then the newest seen.
+fresh old-resume
+harness; HX=$H
+as x "$HX" w1:p1 w1 "$N" >/dev/null 2>&1
+meta e9o Aldric x
+sleep 1.1
+out=$(as z "$HX" w1:p1 w1 "$N" 2>&1); rc=$?
+eq "9 OLD: the /clear keeps the name" "0 Aldric" "$rc $out"
+as z "$HX" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1
+sleep 1.1
+harness; HO=$H
+out=$(hook_in x resume | as x "$HO" w1:p3 w1 "$START")
+eq "9 OLD2: the resumed session is seen after the /clear" "yes" \
+   "$([ "$(cat "$(SESS x)/seen")" -gt "$(cat "$(SESS z)/seen")" ] && echo yes || echo no)"
+harness; HC=$H
+out2=$(as c "$HC" w1:p2 w1 "$N" 2>&1); rc=$?
+eq "9 OLD2: a newcomer in that workspace is refused" "1" "$rc"
+has "9 OLD2: naming the /clear, the newest named" "$out2" "reeve Aldric (session z) already holds this workspace"
+hasnt "9 OLD2: never the resumed session seen afresh" "$out2" "(session x)"
+has "9 OLD: the resumed earlier session is told so, on screen" "$(sys_of "$out")" \
+   "Not a reeve here: this is an earlier session of reeve Aldric, which runs as session z. Close this session."
+hasnt "9 OLD: never to carry Aldric on elsewhere" "$out" "carry Aldric on in another workspace"
+has "9 OLD: and in its context" "$(ctx_of "$out")" "reeve Aldric already carries on as session z"
+out=$(as x "$HO" w1:p3 w1 "$START" --resume "$SCRATCH/work" 2>&1); rc=$?
+eq "9 OLD: its --resume refuses" "1" "$rc"
+has "9 OLD: saying it is an earlier session" "$out" "this is an earlier session of reeve Aldric, which runs as session z"
+hasnt "9 OLD: with no advice to carry on elsewhere" "$out" "another workspace"
+as x "$HO" w1:p3 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 OLD: it adopts nothing" "1" "$rc"
+as z "$HX" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "9 OLD: the /clear still adopts" "0" "$rc"
+eq "9 OLD: the errand stays the /clear's" "z" "$(owner e9o)"
 
 # Two reeves an older version seated together, before either recorded a
 # harness, and this one's own unknown: ranked by when each pane was recorded,
