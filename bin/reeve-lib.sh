@@ -1655,8 +1655,10 @@ seat_holds() {
       fi
       kr=$(pane_rank "$k") ;;
   esac
-  # Nothing to rank it by: it holds, fail closed.
-  [ -z "$kr" ] || [ "$kr" \< "$rank" ]
+  # Held unless this session is strictly first. Nothing to rank it by, or a
+  # tie (two panes recorded in one second, no pid to part them): it holds,
+  # fail closed.
+  [ -z "$kr" ] || ! [ "$rank" \< "$kr" ]
 }
 
 # seat_refusal <seat_rival line>   what a refused session is told, for the

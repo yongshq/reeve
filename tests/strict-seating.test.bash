@@ -495,6 +495,10 @@ as x '' w1:p1 w1 bash -c '. "$1"; seat_rival' _ "$LIB" >/dev/null; rc=$?
 eq "9 with no harness to go by, the pane recorded first holds" "1" "$rc"
 out=$(as y '' w1:p2 w1 bash -c '. "$1"; seat_rival' _ "$LIB"); rc=$?
 eq "9 and the one recorded later is the rival" "0 x Aldric workspace" "$rc $out"
+# Recorded in the same second, nothing parts them: each holds, fail closed.
+stamp "$(SESS y)/pane" $((now - 3600))
+out=$(as y '' w1:p2 w1 bash -c '. "$1"; seat_rival' _ "$LIB"); rc=$?
+eq "9 a tie holds against the one asking" "0 x Aldric workspace" "$rc $out"
 
 printf '\n--- 10. the harness stamp reads alike in any zone and locale ---\n'
 fresh stamp
