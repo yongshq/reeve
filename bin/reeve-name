@@ -32,10 +32,14 @@
 # Strict seating: one live reeve per pane and one per workspace. A session
 # with no name yet, in a pane or workspace another live reeve holds, gets none
 # from any form: a second claude started inside a live reeve's pane, its
-# harness still running, is a rival now, not that reeve carried on. The
-# refusal says which reeve holds the seat, by name and session, and to start
-# the new reeve in another workspace. set is the liege's: it may still rename
-# the reeve that holds the seat, never seat a second one. A hand is no reeve
+# harness still running, is a rival now, not that reeve carried on. The seat
+# is the running harness, and of two the one started first holds it
+# (seat_rival in reeve-lib.sh): a /clear keeps the harness and so the seat; a
+# restart or a `claude --resume` is a new harness, the reeve carried on where
+# no other live reeve sits, and refused where one does. The refusal says which
+# reeve holds the seat, by name and session, and to start the new reeve in
+# another workspace. set is the liege's: it may still rename the reeve that
+# holds the seat, which keeps it, never seat a second one. A hand is no reeve
 # and is never refused; a plain terminal has no seat.
 #
 # The pool never offers a name that still owns something: an errand in flight,
@@ -121,8 +125,7 @@ case $cmd in
     # Strict seating first: in a seat another live reeve holds, no name at
     # all, whichever. The seat's own reeve is never its own rival, so set
     # still renames it.
-    # A session with no name yet is judged as the name it is taking.
-    if seat=$(seat_rival "$want"); then die "$(seat_refusal "$seat")"; fi
+    if seat=$(seat_rival); then die "$(seat_refusal "$seat")"; fi
     if rival=$(name_live_elsewhere "$want" "$(reeve_pane)" "$s"); then
       # A holder that crashed lets go once its pane closes or falls back to a
       # shell, or its server's socket is gone, or, with no pane, once its
@@ -153,8 +156,8 @@ case $cmd in
     # renames this reeve, so it keeps its group, relabelled now inside herdr
     # and at the next dispatch outside it, never a second one.
     [ "$cmd" = claim ] && [ "$(session_name "$s")" != "$want" ] && rm -f "$(session_dir "$s")"/group.*
-    pane_store "$s"
     name_store "$s" "$want" || die "could not write $(session_dir "$s")/name"
+    pane_store "$s"
     lock_release "$lk"; trap - EXIT
     # The workspace label follows the name now, not at the next dispatch.
     label_group "$want"

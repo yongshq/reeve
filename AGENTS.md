@@ -475,15 +475,16 @@ Read, in order:
    refuses it a name, `reeve-adopt` refuses it every errand, `reeve-brief` and `reeve-dispatch`
    refuse it any errand of its own, and its start offers it no resume.
    The refusal names the reeve that holds the seat, by name and session. Tell the liege that, and
-   to start the new reeve in another workspace; never route around it. In the reeve's own pane, a
-   `/clear` (the same harness process) or a restart after it exited or crashed (the old process
-   gone) is that reeve carried on, name and errands; a second claude started while the old one
-   still runs there is the rival. A reeve holds its workspace for as long as its pane is open,
-   however quiet it has been: only a pane that is provably closed, its server's socket gone, or
-   its harness gone frees the workspace, and one that cannot be checked does not. The seat goes
-   with the name: a reeve returning after a crash (`/clear`, restart or `claude --resume`, in its
-   pane or a new one of that workspace) keeps its workspace over one seated while it was down,
-   and that one is then refused. A hand is never
+   to start the new reeve in another workspace; never route around it. The seat is the running
+   harness: a reeve holds its pane and its workspace while its harness process (its Claude
+   program) runs, however quiet it has been, and of two that would sit together, the one whose
+   harness started first holds it. A `/clear` keeps the same process, so it keeps the seat, name
+   and errands, and so does a rename. A restart after an exit or a crash, or `claude --resume`,
+   in its pane or a new one, is a new process: it carries the reeve on, name and errands, where no
+   other live reeve sits, and is refused where one sat down while it was down, which keeps the
+   spot. A second claude started inside a live reeve's pane is the rival. A seat frees at once
+   when its harness is gone, its server's socket is gone or its session ended. A reeve from before
+   harnesses were recorded holds its workspace while its pane is open, as it did. A hand is never
    a reeve and never refused; a plain terminal has no seat.
 3. `$REEVE_HOME/liege.md`, `$REEVE_HOME/manors.md`, and `manors/<manor>.md` for the manor in hand.
 4. `bin/reeve-status --all` for anything still in flight, then `bin/reeve-status --orphans`. A
@@ -495,7 +496,8 @@ Read, in order:
 **After a crash or a restart.** Resuming the owner session, with the id that `--orphans` or
 `reeve-adopt --mine` prints (`claude --resume <sid>` under claude, the harness's own resume form
 under another), brings a crashed reeve back as the same session: its name, its errands and their
-ownership, with only the watch to restart. That is the full recovery; a handoff or the orphans'
+ownership, with only the watch to restart, unless another live reeve sat down in that workspace
+meanwhile, when strict seating refuses it there. That is the full recovery; a handoff or the orphans'
 name is the fallback. A reeve relaunched in its restored herdr pane keeps its name by that pane,
 since herdr restores panes with their ids. A reeve outside herdr has no pane to key on, so off the
 claude harness each `/clear` gives it a new name: accepted, and a handoff carries the name across.

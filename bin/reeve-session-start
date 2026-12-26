@@ -40,8 +40,9 @@
 # Strict seating: in a pane or workspace another live reeve holds, nothing is
 # offered, routed (--check) or taken (--resume refuses), and the hook tells the
 # session which reeve holds the seat and to start a new reeve in another
-# workspace. A /clear or a restart in the reeve's own pane is that reeve
-# carried on, never refused.
+# workspace. A /clear in the reeve's own pane, the same harness, is that reeve
+# carried on, never refused; a restart, a new harness, is too where no other
+# live reeve sits, and refused where one sat down while it was down.
 # Found by file name before any python runs, so a hand (REEVE_HAND) or any
 # session with no trail here exits having paid for nothing.
 #
@@ -803,9 +804,9 @@ same=no
 
 # Strict seating: another live reeve sits in this pane (its harness still
 # running, so this is a session nested in it, not its /clear or restart) or in
-# this workspace. Nothing is offered, routed or taken, and this session is told
+# this workspace, its harness started before this one's. Nothing is offered, routed or taken, and this session is told
 # who holds the seat; the trail stays for the reeve it belongs to.
-if seat=$(REEVE_SESSION=$sid seat_rival "$name"); then
+if seat=$(REEVE_SESSION=$sid seat_rival); then
   case $mode in
     check) exit 1 ;;
     resume) die "$(seat_refusal "$seat")" ;;
