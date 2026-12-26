@@ -33,7 +33,8 @@
 #      reeve's /clear beside another is refused, an accepted limit, and one
 #      returning after another sat down is refused too); a refusal names the
 #      newest session of the holder's harness, and a resumed earlier session
-#      of the holder, renamed or not, is told to close;
+#      of the holder, renamed or not, is told to close, a resumed session
+#      never named is told who holds the workspace;
 #      records from before the harness was recorded rank by when their pane was
 #  10. a harness stamp reads alike whatever the reader's zone and locale
 #  11. a harness another runs directly, no shell between, is its own
@@ -678,6 +679,32 @@ hasnt "9 OLD3: never to carry the old name on elsewhere" "$out" "carry Aldric on
 out=$(as x "$HO" w1:p3 w1 "$ADOPT" --mine 2>&1); rc=$?
 eq "9 OLD3: it adopts nothing" "1" "$rc"
 has "9 OLD3: saying the same" "$out" "this is an earlier session of reeve Ector, which runs as session z"
+
+# A plain claude, never named, whose /clear became a reeve on its harness, then
+# resumed in another pane of that workspace (R3): it never was a reeve, so it
+# is no earlier session of one. Told who holds the workspace, never to close.
+fresh plain-resume
+harness; HX=$H
+as u "$HX" w1:p1 w1 bash -c '. "$1"; session_touch' _ "$LIB"
+eq "9 R3: the plain claude recorded its harness" "$HX" "$(bash -c '. "$1"; harness_recorded u' _ "$LIB")"
+sleep 1.1
+out=$(as z "$HX" w1:p1 w1 "$N" 2>&1); rc=$?
+eq "9 R3: its /clear takes a name" "0 Aldric" "$rc $out"
+sleep 1.1
+harness; HO=$H
+out=$(hook_in u resume | as u "$HO" w1:p2 w1 "$START")
+eq "9 R3: its start, a plain claude with nothing to resume, says nothing" "" "$out"
+out=$(as u "$HO" w1:p2 w1 "$N" 2>&1); rc=$?
+eq "9 R3: it gets no name" "1" "$rc"
+has "9 R3: by the workspace" "$out" "reeve Aldric (session z) already holds this workspace"
+has "9 R3: and to start the new reeve in another workspace" "$out" "start the new reeve in another workspace"
+hasnt "9 R3: never that it is an earlier session" "$out" "earlier session"
+hasnt "9 R3: never to close" "$out" "close this session"
+out=$(as u "$HO" w1:p2 w1 "$ADOPT" --mine 2>&1); rc=$?
+eq "9 R3: it adopts nothing" "1" "$rc"
+has "9 R3: its adopt names the workspace's reeve" "$out" "reeve Aldric (session z) already holds this workspace"
+hasnt "9 R3: never that it is an earlier session, by adopt" "$out" "earlier session"
+eq "9 R3: it holds no name" "" "$(cat "$(SESS u)/name" 2>/dev/null)"
 
 # Two reeves an older version seated together, before either recorded a
 # harness, and this one's own unknown: ranked by when each pane was recorded,

@@ -1704,16 +1704,18 @@ seat_holds() {
 }
 
 # seat_is_own <seat_rival line> <sid>   0 when the reeve holding the seat is
-# that very session's reeve: it bears the same name, or runs on the harness
-# that session recorded, still running (a `claude --resume` of the session a
-# /clear replaced, the /clear renamed since). An earlier session of the
-# holder, then, never a rival reeve.
+# that very session's reeve: it bears the same name, or, named itself, runs on
+# the harness that session recorded, still running (a `claude --resume` of the
+# session a /clear replaced, the /clear renamed since). An earlier session of
+# the holder, then, never a rival reeve. A session with no name was never a
+# reeve, so it is never an earlier session of one.
 seat_is_own() {
   local k=${1%% *} rest=${1#* } n own r
   n=${rest%% *}
   [ -n "$2" ] || return 1
   own=$(session_name "$2")
-  [ -n "$own" ] && [ "$own" = "$n" ] && return 0
+  [ -n "$own" ] || return 1
+  [ "$own" = "$n" ] && return 0
   r=$(harness_recorded "$2")
   [ -n "$r" ] && [ "$(harness_state "$2")" = alive ] && [ "$(harness_recorded "$k")" = "$r" ]
 }
