@@ -33,7 +33,7 @@
 #      reeve's /clear beside another is refused, an accepted limit, and one
 #      returning after another sat down is refused too); a refusal names the
 #      newest session of the holder's harness, and a resumed earlier session
-#      of the holder is told to close;
+#      of the holder, renamed or not, is told to close;
 #      records from before the harness was recorded rank by when their pane was
 #  10. a harness stamp reads alike whatever the reader's zone and locale
 #  11. a harness another runs directly, no shell between, is its own
@@ -639,11 +639,45 @@ out=$(as x "$HO" w1:p3 w1 "$START" --resume "$SCRATCH/work" 2>&1); rc=$?
 eq "9 OLD: its --resume refuses" "1" "$rc"
 has "9 OLD: saying it is an earlier session" "$out" "this is an earlier session of reeve Aldric, which runs as session z"
 hasnt "9 OLD: with no advice to carry on elsewhere" "$out" "another workspace"
-as x "$HO" w1:p3 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+out=$(as x "$HO" w1:p3 w1 "$ADOPT" --mine 2>&1); rc=$?
 eq "9 OLD: it adopts nothing" "1" "$rc"
+has "9 OLD: its adopt says it is an earlier session" "$out" \
+   "this is an earlier session of reeve Aldric, which runs as session z"
+hasnt "9 OLD: never to start a new reeve elsewhere" "$out" "another workspace"
+out=$(as x "$HO" w1:p3 w1 "$ADOPT" e9o 2>&1); rc=$?
+eq "9 OLD: nor by id" "1 yes" "$rc $(printf '%s' "$out" | grep -qF 'earlier session of reeve Aldric' && echo yes)"
+out=$(as x "$HO" w1:p3 w1 "$N" claim Aldric 2>&1); rc=$?
+eq "9 OLD: its claim refuses" "1" "$rc"
+has "9 OLD: saying the same" "$out" "this is an earlier session of reeve Aldric, which runs as session z"
+out=$(as x "$HO" w1:p3 w1 "$BRIEF" e9ob "$REPO" --office scout 2>&1); rc=$?
+eq "9 OLD: its brief refuses" "1" "$rc"
+has "9 OLD: saying the same" "$out" "this is an earlier session of reeve Aldric, which runs as session z"
+hasnt "9 OLD: with no advice to start a new reeve" "$out" "another workspace"
 as z "$HX" w1:p1 w1 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
 eq "9 OLD: the /clear still adopts" "0" "$rc"
 eq "9 OLD: the errand stays the /clear's" "z" "$(owner e9o)"
+
+# The same, the /clear renamed since (OLD3): the resumed earlier session still
+# runs on record under the holder's harness, so it is told it is an earlier
+# session of that reeve, by its new name, never to carry the old name on
+# elsewhere.
+fresh old-renamed
+harness; HX=$H
+as x "$HX" w1:p1 w1 "$N" >/dev/null 2>&1
+sleep 1.1
+as z "$HX" w1:p1 w1 "$N" >/dev/null 2>&1
+eq "9 OLD3: the /clear is renamed" "Ector" "$(as z "$HX" w1:p1 w1 "$N" set Ector 2>/dev/null)"
+sleep 1.1
+harness; HO=$H
+out=$(hook_in x resume | as x "$HO" w1:p3 w1 "$START")
+eq "9 OLD3: the resumed session still records the holder's harness" "$HX" \
+   "$(bash -c '. "$1"; harness_recorded x' _ "$LIB")"
+has "9 OLD3: told it is an earlier session of the renamed reeve" "$(sys_of "$out")" \
+   "Not a reeve here: this is an earlier session of reeve Ector, which runs as session z. Close this session."
+hasnt "9 OLD3: never to carry the old name on elsewhere" "$out" "carry Aldric on in another workspace"
+out=$(as x "$HO" w1:p3 w1 "$ADOPT" --mine 2>&1); rc=$?
+eq "9 OLD3: it adopts nothing" "1" "$rc"
+has "9 OLD3: saying the same" "$out" "this is an earlier session of reeve Ector, which runs as session z"
 
 # Two reeves an older version seated together, before either recorded a
 # harness, and this one's own unknown: ranked by when each pane was recorded,

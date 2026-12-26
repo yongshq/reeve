@@ -1703,12 +1703,32 @@ seat_holds() {
   [ -z "$kr" ] || ! [ "$rank" \< "$kr" ]
 }
 
-# seat_refusal <seat_rival line>   what a refused session is told, for the
-# liege: who holds the seat and what to do instead.
+# seat_is_own <seat_rival line> <sid>   0 when the reeve holding the seat is
+# that very session's reeve: it bears the same name, or runs on the harness
+# that session recorded, still running (a `claude --resume` of the session a
+# /clear replaced, the /clear renamed since). An earlier session of the
+# holder, then, never a rival reeve.
+seat_is_own() {
+  local k=${1%% *} rest=${1#* } n own r
+  n=${rest%% *}
+  [ -n "$2" ] || return 1
+  own=$(session_name "$2")
+  [ -n "$own" ] && [ "$own" = "$n" ] && return 0
+  r=$(harness_recorded "$2")
+  [ -n "$r" ] && [ "$(harness_state "$2")" = alive ] && [ "$(harness_recorded "$k")" = "$r" ]
+}
+
+# seat_refusal <seat_rival line> [<sid>]   what a refused session (this one,
+# else <sid>) is told, for the liege: who holds the seat and what to do
+# instead. An earlier session of the holder (seat_is_own) is told to close,
+# since its reeve already carries on as the holder.
 seat_refusal() {
-  local k=${1%% *} rest=${1#* } n how
+  local k=${1%% *} rest=${1#* } n how asker
   n=${rest%% *}; how=${rest#* }
-  if [ "$how" = pane ]; then
+  if [ $# -ge 2 ]; then asker=$2; else asker=$(reeve_session); fi
+  if seat_is_own "$1" "$asker"; then
+    printf 'not a reeve here: this is an earlier session of reeve %s, which runs as session %s, so this session takes no name and no errands. close this session\n' "$n" "$k"
+  elif [ "$how" = pane ]; then
     printf 'not a reeve here: reeve %s (session %s) already sits in this pane and its harness still runs, so this session takes no name and no errands. one reeve per pane and per workspace: start the new reeve in another workspace\n' "$n" "$k"
   else
     printf 'not a reeve here: reeve %s (session %s) already holds this workspace, so this session takes no name and no errands. one reeve per pane and per workspace: start the new reeve in another workspace\n' "$n" "$k"
