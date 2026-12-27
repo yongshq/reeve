@@ -195,13 +195,22 @@ can show the changes the way a pull request does:
   is gone, `branch` once the ref is gone or the record marks it dropped, `base` whenever `branch`
   is. `work` itself is null when there is neither: a steward, or a record whose copy and branch were
   never made or are both gone.
-- `landed` is whether the branch is among `git for-each-ref --merged=<base>` in `repo`, or true
-  for a branch the record marks dropped. Two read-only git calls per repository and base, however
-  many errands share them (the branches there, and those on the base), never one per branch, with
-  `GIT_OPTIONAL_LOCKS=0`, so polling never writes in a repository either. A base that does not
-  exist merges nothing, so `landed` reads false there.
+- `landed` reads the work landed where `bin/reeve-teardown` does: the branch is among
+  `git for-each-ref --merged` of its base, of the holding's default (`base:` in `manors.md`, else
+  `main`) or of a long-lived branch (`long_lived_branches` in `bin/reeve-lib.sh`), or the record
+  marks it dropped. A branch still on the commit it was born on (`branchMade=`) has no commits of
+  its own and reads false: a copy holding only uncommitted work, or nothing yet. A branch landed
+  under other commit ids (a rebase, a cherry-pick, a squash) reads false too, as teardown refuses
+  it, until a proven delete or a sweep marks it dropped; until then a reader shows a pull request
+  whose patches are already upstream.
+- Its cost: one read-only git call per repository for its branches, and one per repository and
+  target for those on it, asked only for a branch and a target that both exist, however many
+  errands share them, never one per branch. The long-lived list itself is asked only once a
+  candidate holds the branch. All with `GIT_OPTIONAL_LOCKS=0`, so polling never writes in a
+  repository either.
 - A finished errand (done or failed, nothing open) stays listed while its branch is unlanded: that is
-  the open pull request. One whose work has landed and whose session is already freed leaves the
-  list, as its cleanup would take it. Still open, a question or its pane, it stays.
+  the open pull request. One whose work has landed, whose session is already freed and whose copy
+  is gone leaves the list, as its cleanup would take it. Still open, a question or its pane, it
+  stays, and so does one whose copy is still on disk, which may hold uncommitted work.
 - The diff to show is `<base>...<branch>` in `repo`; what the hand has not committed is in `copy`.
 - Additive: `version` stays 1, and a reader tolerates `work` missing, from an older reeve.
