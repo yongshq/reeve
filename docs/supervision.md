@@ -205,9 +205,11 @@ can show the changes the way a pull request does:
   whose patches are already upstream.
 - Its cost: one read-only git call per repository for its branches, and one per repository and
   target for those on it, asked only for a branch and a target that both exist, however many
-  errands share them, never one per branch. The long-lived list itself is asked only once a
-  candidate holds the branch. All with `GIT_OPTIONAL_LOCKS=0`, so polling never writes in a
-  repository either.
+  errands share them, never one per branch. The long-lived list (`long_lived_branches`: a git
+  call per name, a pass over every record and a `cd` per repository they name) is asked at most
+  once per repository and holding, and only for a long-lived branch other than the default that
+  holds the branch: the default counts on its own, as teardown counts it. All with
+  `GIT_OPTIONAL_LOCKS=0`, so polling never writes in a repository either.
 - A finished errand (done or failed, nothing open) stays listed while its branch is unlanded: that is
   the open pull request. One whose work has landed, whose session is already freed and whose copy
   is gone leaves the list, as its cleanup would take it. Still open, a question or its pane, it
