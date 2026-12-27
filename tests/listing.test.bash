@@ -36,6 +36,8 @@
 #      default or a long-lived branch; a branch with no commits of its own
 #      not landed; a finished errand never left out while its copy is on disk
 #  14. --merged asked only for a branch and a target that exist
+#  15. long_lived_branches not asked for a branch landed on the default, asked
+#      for one landed only on another long-lived branch
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf 'ok    %s\n' "$1"; }
@@ -694,6 +696,26 @@ nas "14 no --merged for a base that does not exist"            "$(cat "$GITLOG")
 nas "14 none for a branch that is gone"                        "$(cat "$GITLOG")" 'refs/heads/feat/base-'
 eq  "14 only the default, asked once for the one live branch"  "$merged" 1
 eq  "14 one heads call for the one repository"                 "$(grep -c 'for-each-ref --format' "$GITLOG")" 1
+
+echo "--- 15. the long-lived helper only for a long-lived branch other than the default ---"
+H8="$SCRATCH/home8"; mkdir -p "$H8/state/sessions/s-a" "$H8/errands"
+printf 'Aldric\n' > "$H8/state/sessions/s-a/name"; printf '%s\n' "$NOW" > "$H8/state/sessions/s-a/seen"
+m8() { local id=$1; shift; printf '%s\n' "$@" > "$H8/state/$id.meta"; mkdir -p "$H8/errands/$id"; printf 'working: x\n' > "$H8/errands/$id/status"; }
+# fix/mend-a: on main, the default, and not on its base feat/a
+m8 on-def office=mason session=s-a 'target=w1|w1:p1' dispatched=x "repo=$R6" worktree= \
+   branch=fix/mend-a base=feat/a "$ma_born"
+: > "$GITLOG"
+out=$(PATH="$GW:$PATH" "$ROOT/bin/reeve-listing" --home "$H8")
+has "15 landed on the default, not on its base: landed"        "$(w6 on-def)" '"landed":true'
+nas "15 and long_lived_branches never asked"                   "$(cat "$GITLOG")" 'rev-parse --verify --quiet refs/heads/'
+# feat/v: on develop only, a long-lived branch no record here names
+m8 on-dev office=mason session=s-a 'target=w1|w1:p2' dispatched=x "repo=$R6" worktree= \
+   branch=feat/v base=feat/gone
+: > "$GITLOG"
+out=$(PATH="$GW:$PATH" "$ROOT/bin/reeve-listing" --home "$H8")
+has "15 landed on develop only: landed"                        "$(w6 on-dev)" '"landed":true'
+has "15 and there the helper is asked"                         "$(cat "$GITLOG")" 'rev-parse --verify --quiet refs/heads/develop'
+has "15 the one on the default still landed beside it"         "$(w6 on-def)" '"landed":true'
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

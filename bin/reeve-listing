@@ -90,7 +90,10 @@
 #              marks it dropped. One read-only git call per repository for its
 #              branches, and one per repository and target for those on it,
 #              asked only for a branch and a target that exist, however many
-#              errands share them. A reader diffs `base...branch` in `repo`,
+#              errands share them; long_lived_branches, a git call per name
+#              and a pass over every record, at most once per repository
+#              and holding, and only for a long-lived branch other than the
+#              default that holds one. A reader diffs `base...branch` in `repo`,
 #              and the copy for what is not yet committed. Additive, so still
 #              version 1: a reader tolerates its absence, from a reeve older
 #              than it
@@ -260,7 +263,8 @@ default_of() {
 # the very list bin/reeve-teardown's landed_on asks. Once per repository and
 # holding. In a subshell with globbing back on, since the helper globs the
 # records. It costs a git call per name and a pass over every record, so
-# landed_of asks it only once a candidate already holds the branch.
+# landed_of asks it only once a candidate other than the default already holds
+# the branch.
 long_keys=() long_vals=()
 long_of() {
   local k="$1"$'\037'"$2" i=0
@@ -287,10 +291,12 @@ long_of() {
 #
 # The default, main, master, dev and develop are asked first, each one $HEADS
 # holds, by its own cached --merged: a superset of long_lived_branches' names.
-# Only when one of them holds the branch is the helper asked whether that one
-# counts, so an unlanded branch, the usual case, never pays for it. A name the
-# helper ever adds beyond these reads not landed here: the safe side, the work
-# stays listed.
+# The default counts the moment it holds the branch, as teardown's
+# resolve_default counts it and as the helper always lists it. Only when
+# another of them holds the branch is the helper asked whether that one counts,
+# so an unlanded branch, the usual case, and one landed on the default never
+# pay for it. A name the helper ever adds beyond these reads not landed here:
+# the safe side, the work stays listed.
 landed_of() {
   local n seen=' '
   tip_of "$2" || return 1
@@ -306,6 +312,7 @@ landed_of() {
     [ "$n" = "$2" ] || [ "$n" = "$3" ] && continue
     merged_of "$1" "$n"
     case $NL$MERGED$NL in *"${NL}refs/heads/$2$NL"*) ;; *) continue ;; esac
+    [ "$n" = "$DEF" ] && return 0
     long_of "$1" "$4"
     case $LONG in *" $n "*) return 0 ;; esac
   done
