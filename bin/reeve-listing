@@ -51,9 +51,12 @@
 #              cannot tell idle from crashed sooner; see session_state
 #   errands    each record that was dispatched and is not torn down, a finished
 #              one included until its cleanup: a finished one whose branch is
-#              still not on its base stays until it lands, an open pull request.
+#              still not landed stays until it lands, an open pull request.
 #              Left out early: one finished, nothing open, its session freed
-#              (no target) and its work landed, so only its cleanup is to come
+#              (no target), its copy no longer on disk and its work landed, so
+#              only its cleanup is to come. A copy still on disk keeps it
+#              listed, landed or not: cleanup has it still to remove, and it
+#              may hold uncommitted work
 #   hand_state the reconciled state, bin/reeve-lib.sh's status_reconcile:
 #              working, needs-decision, blocked, done, failed, unknown, absent
 #   question   the newest open question, or null; `open` how many are open
@@ -75,13 +78,22 @@
 #              local copy while its directory exists, else null; `branch` while
 #              the ref exists and the record has not marked it dropped, else
 #              null; `base` the branch it lands on, null with no branch;
-#              `landed` true when the branch is on its base (git merge-base
-#              --is-ancestor) or the record marks it dropped, false otherwise,
-#              no branch included. Two read-only git calls per repository
-#              and base, however many errands share them. A reader
-#              diffs `base...branch` in `repo`, and the copy for what is not
-#              yet committed. Additive, so still version 1: a reader tolerates
-#              its absence, from a reeve older than it
+#              `landed` true where bin/reeve-teardown reads the work landed:
+#              the branch among `git for-each-ref --merged` of its base, of
+#              the holding's default (base: in manors.md, else main) or of a
+#              long-lived branch (long_lived_branches in bin/reeve-lib.sh), or
+#              the record marks it dropped. False otherwise, no branch
+#              included, and for a branch still on the commit it was born on
+#              (branchMade=), which has no commits of its own. A branch landed
+#              under other commit ids (a rebase, a cherry-pick, a squash) reads
+#              false, as teardown refuses it, until a proven delete or a sweep
+#              marks it dropped. One read-only git call per repository for its
+#              branches, and one per repository and target for those on it,
+#              asked only for a branch and a target that exist, however many
+#              errands share them. A reader diffs `base...branch` in `repo`,
+#              and the copy for what is not yet committed. Additive, so still
+#              version 1: a reader tolerates its absence, from a reeve older
+#              than it
 #
 # Exit 1, with one line on stderr and nothing on stdout, only when the home
 # cannot be read. Nothing else is ever said on stderr.
@@ -187,29 +199,117 @@ watch_of() {
   [ "$w" = yes ]
 }
 
-# refs_of <repo> <base>   into $HEADS every branch of the repository, and into
-# $MERGED those on refs/heads/<base>, one ref per line. Two read-only git calls
-# per repository and base, never one per branch: a listing polled every second
-# over a hundred errands in one repository would otherwise fork a hundred
-# times. Each answer kept for the rest of this run. GIT_OPTIONAL_LOCKS=0, so no
-# git call here ever writes in a repository. A base that does not exist merges
-# nothing, so nothing on it reads landed.
-ref_keys=() ref_heads=() ref_merged=()
-refs_of() {
-  local k="$1"$'\037'"$2" i=0 h m
-  while [ "$i" -lt ${#ref_keys[@]} ]; do
-    if [ "${ref_keys[$i]}" = "$k" ]; then HEADS=${ref_heads[$i]}; MERGED=${ref_merged[$i]}; return 0; fi
+# heads_of <repo>   into $HEADS every branch of the repository, one
+# `<refname> <sha>` per line. One read-only git call per repository, never one
+# per branch: a listing polled every second over a hundred errands in one
+# repository would otherwise fork a hundred times. Kept for the rest of this
+# run, as every answer below is. GIT_OPTIONAL_LOCKS=0, so no git call here ever
+# writes in a repository.
+head_keys=() head_vals=()
+heads_of() {
+  local i=0
+  while [ "$i" -lt ${#head_keys[@]} ]; do
+    if [ "${head_keys[$i]}" = "$1" ]; then HEADS=${head_vals[$i]}; return 0; fi
     i=$((i + 1))
   done
-  h=''; m=''
-  for i in ${!ref_keys[@]+"${!ref_keys[@]}"}; do
-    case ${ref_keys[$i]} in "$1"$'\037'*) h=${ref_heads[$i]}; break ;; esac
+  HEADS=$(GIT_OPTIONAL_LOCKS=0 git -C "$1" for-each-ref --format='%(refname) %(objectname)' refs/heads/ </dev/null)
+  head_keys+=("$1"); head_vals+=("$HEADS")
+}
+
+# tip_of <branch>   into $TIP the sha $HEADS holds for refs/heads/<branch>, or
+# empty and rc 1 when the branch is not there
+tip_of() {
+  TIP=''
+  case $NL$HEADS$NL in *"${NL}refs/heads/$1 "*) ;; *) return 1 ;; esac
+  TIP=$NL$HEADS$NL; TIP=${TIP#*"${NL}refs/heads/$1 "}; TIP=${TIP%%"$NL"*}
+}
+
+# merged_of <repo> <target>   into $MERGED the branches on refs/heads/<target>,
+# one ref per line. One read-only git call per repository and target, and only
+# for a target $HEADS holds: the caller asks only for a branch $HEADS holds too,
+# so a branch or a target that is gone costs nothing.
+merged_keys=() merged_vals=()
+merged_of() {
+  local k="$1"$'\037'"$2" i=0
+  while [ "$i" -lt ${#merged_keys[@]} ]; do
+    if [ "${merged_keys[$i]}" = "$k" ]; then MERGED=${merged_vals[$i]}; return 0; fi
+    i=$((i + 1))
   done
-  [ -n "$h" ] || h=$(GIT_OPTIONAL_LOCKS=0 git -C "$1" for-each-ref --format='%(refname)' refs/heads/ </dev/null)
-  [ -z "$2" ] || [ -z "$h" ] \
-    || m=$(GIT_OPTIONAL_LOCKS=0 git -C "$1" for-each-ref --merged="refs/heads/$2" --format='%(refname)' refs/heads/ </dev/null)
-  ref_keys+=("$k"); ref_heads+=("$h"); ref_merged+=("$m")
-  HEADS=$h; MERGED=$m
+  MERGED=''
+  tip_of "$2" \
+    && MERGED=$(GIT_OPTIONAL_LOCKS=0 git -C "$1" for-each-ref --merged="refs/heads/$2" --format='%(refname)' refs/heads/ </dev/null)
+  merged_keys+=("$k"); merged_vals+=("$MERGED")
+}
+
+# default_of <holding>   into $DEF the holding's default branch,
+# bin/reeve-lib.sh's holding_default: its base: in manors.md, else main. Once
+# per holding.
+def_keys=() def_vals=()
+default_of() {
+  local i=0
+  while [ "$i" -lt ${#def_keys[@]} ]; do
+    if [ "${def_keys[$i]}" = "$1" ]; then DEF=${def_vals[$i]}; return 0; fi
+    i=$((i + 1))
+  done
+  DEF=$(holding_default "$1" </dev/null)
+  def_keys+=("$1"); def_vals+=("$DEF")
+}
+
+# long_of <repo> <holding>   into $LONG, space separated, the holding's default
+# branch and its other long-lived ones: bin/reeve-lib.sh's long_lived_branches,
+# the very list bin/reeve-teardown's landed_on asks. Once per repository and
+# holding. In a subshell with globbing back on, since the helper globs the
+# records. It costs a git call per name and a pass over every record, so
+# landed_of asks it only once a candidate already holds the branch.
+long_keys=() long_vals=()
+long_of() {
+  local k="$1"$'\037'"$2" i=0
+  while [ "$i" -lt ${#long_keys[@]} ]; do
+    if [ "${long_keys[$i]}" = "$k" ]; then LONG=${long_vals[$i]}; return 0; fi
+    i=$((i + 1))
+  done
+  LONG=$(set +f; long_lived_branches "$1" "$2" </dev/null)
+  LONG=" ${LONG//$NL/ } "
+  long_keys+=("$k"); long_vals+=("$LONG")
+}
+
+# landed_of <repo> <branch> <base> <holding> <made>   rc 0 when the branch has
+# landed, by bin/reeve-teardown's landed_on: on its base=, on the holding's
+# default, or on one of its long-lived branches (long_lived_branches). Never on
+# itself. The caller has $HEADS for the repository and knows the branch is in
+# it.
+#
+# A branch still on the commit it was born on (<made>, the record's
+# branchMade=) has no commits of its own, so it has landed nowhere: a copy that
+# holds only uncommitted work, or nothing yet. A record with no branchMade= (one
+# from before dispatch wrote it, or a branch with no reflog) cannot say, and
+# reads by ancestry alone, as teardown does.
+#
+# The default, main, master, dev and develop are asked first, each one $HEADS
+# holds, by its own cached --merged: a superset of long_lived_branches' names.
+# Only when one of them holds the branch is the helper asked whether that one
+# counts, so an unlanded branch, the usual case, never pays for it. A name the
+# helper ever adds beyond these reads not landed here: the safe side, the work
+# stays listed.
+landed_of() {
+  local n seen=' '
+  tip_of "$2" || return 1
+  [ -n "$5" ] && [ "${5%% *}" = "$TIP" ] && return 1
+  if [ -n "$3" ] && [ "$3" != "$2" ]; then
+    merged_of "$1" "$3"
+    case $NL$MERGED$NL in *"${NL}refs/heads/$2$NL"*) return 0 ;; esac
+  fi
+  default_of "$4"
+  for n in $DEF main master dev develop; do
+    case $seen in *" $n "*) continue ;; esac
+    seen="$seen$n "
+    [ "$n" = "$2" ] || [ "$n" = "$3" ] && continue
+    merged_of "$1" "$n"
+    case $NL$MERGED$NL in *"${NL}refs/heads/$2$NL"*) ;; *) continue ;; esac
+    long_of "$1" "$4"
+    case $LONG in *" $n "*) return 0 ;; esac
+  done
+  return 1
 }
 
 # One clock read. REEVE_NOW and REEVE_ATTN_NOW are the test suite's, as in
@@ -247,7 +347,7 @@ meta_awk='
       }
       close(f)
       if (!torn && (v["target"] != "" || v["dispatched"] != ""))
-        printf "%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037\n", f, v["office"], v["reeve"], v["session"], v["backend"], v["place"], v["target"], v["repo"], v["worktree"], v["branch"], v["base"], v["branchDropped"]
+        printf "%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037\n", f, v["office"], v["reeve"], v["session"], v["backend"], v["place"], v["target"], v["repo"], v["worktree"], v["branch"], v["base"], v["branchDropped"], v["branchMade"], v["holding"]
     }
     exit
   }'
@@ -265,7 +365,8 @@ for rec in "$@"; do
   IFS=$'\037'; set -- $rec; unset IFS
   id=${1##*/}; id=${id%.meta}
   office=${2:-}; reeve=${3:-}; own=${4:-}; backend=${5:-}; place=${6:-}; target=${7:-}
-  repo=${8:-}; wt=${9:-}; br=${10:-}; base=${11:-}; dropped=${12:-}
+  repo=${8:-}; wt=${9:-}; br=${10:-}; base=${11:-}; dropped=${12:-}; made=${13:-}
+  holding=${14:-}
   valid_id "$id" || continue
   office_canon "$office" office
   # A record without the key predates hall, as every reader takes it.
@@ -295,23 +396,28 @@ for rec in "$@"; do
 
   # work: the copy and the branch the record names, for a reader that shows
   # what they change. A branch the record marks dropped went only after it
-  # landed. The rest is refs_of's, asked once per repository and base.
+  # landed. The rest is landed_of's, each git answer asked once per run.
   wcopy=''; wbr=''; landed=false
   if [ -n "$repo" ]; then
     [ -n "$wt" ] && [ -d "$wt" ] && wcopy=$wt
     if [ -n "$dropped" ]; then
       landed=true
     elif [ -n "$br" ]; then
-      refs_of "$repo" "$base"
-      case $NL$HEADS in *"${NL}refs/heads/$br$NL"*) wbr=$br ;; esac
-      [ -n "$wbr" ] && case $NL$MERGED in *"${NL}refs/heads/$br$NL"*) landed=true ;; esac
+      heads_of "$repo"
+      if tip_of "$br"; then
+        wbr=$br
+        landed_of "$repo" "$br" "$base" "$holding" "$made" && landed=true
+      fi
     fi
   fi
-  # A finished errand whose work has landed, its session already freed, is
-  # left out as its cleanup would leave it: only its teardown is still to
-  # come. Finished and unlanded stays, an open pull request until it lands.
+  # A finished errand whose work has landed, its session already freed and its
+  # copy already removed, is left out as its cleanup would leave it. Never
+  # while the copy is on disk: that is what cleanup still has to remove, and it
+  # may hold uncommitted work the reader is to see. Finished and unlanded
+  # stays, an open pull request until it lands.
   case $st in
-    done|failed) [ "$open" = 0 ] && [ "$landed" = true ] && [ -z "$target" ] && continue ;;
+    done|failed) [ "$open" = 0 ] && [ "$landed" = true ] && [ -z "$target" ] \
+                   && { [ -z "$wt" ] || [ ! -d "$wt" ]; } && continue ;;
   esac
   [ -n "$own" ] && owners="$owners$own$NL"
   if [ -n "$wcopy" ] || [ -n "$wbr" ]; then

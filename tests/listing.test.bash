@@ -32,6 +32,10 @@
 #      finished landed one, its session freed, out; a steward, or a record
 #      with no copy or branch on disk, null work; never dispatched still out;
 #      and the repository untouched by the git it asks
+#  13. landed as bin/reeve-teardown reads it: on the base, the holding's
+#      default or a long-lived branch; a branch with no commits of its own
+#      not landed; a finished errand never left out while its copy is on disk
+#  14. --merged asked only for a branch and a target that exist
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf 'ok    %s\n' "$1"; }
@@ -551,19 +555,145 @@ G branch rel feat/done-unl
 m5 on-rel office=mason session=s-a 'target=w1|w1:p7' dispatched=x "repo=$R" worktree= \
    branch=feat/done-unl base=rel
 m5 no-base office=mason session=s-a 'target=w1|w1:p8' dispatched=x "repo=$R" worktree= \
+   branch=feat/done-unl base=gone
+m5 no-base-main office=mason session=s-a 'target=w1|w1:p2' dispatched=x "repo=$R" worktree= \
    branch=feat/landed-pane base=gone
-l5 on-rel 'working: x'; l5 no-base 'working: x'
+l5 on-rel 'working: x'; l5 no-base 'working: x'; l5 no-base-main 'working: x'
 out=$("$ROOT/bin/reeve-listing" --home "$H5")
 eq  "12 the same branch, landed on its own base"             "$(w5 on-rel)" \
     "\"work\":{\"repo\":\"$R\",\"copy\":null,\"branch\":\"feat/done-unl\",\"base\":\"rel\",\"landed\":true}"
 has "12 and still unlanded on main for its other errand"     "$(w5 done-unl)" '"landed":false'
 eq  "12 a base that does not exist: shown, not landed"       "$(w5 no-base)" \
-    "\"work\":{\"repo\":\"$R\",\"copy\":null,\"branch\":\"feat/landed-pane\",\"base\":\"gone\",\"landed\":false}"
-rm -f "$H5/state/on-rel.meta" "$H5/state/no-base.meta"
+    "\"work\":{\"repo\":\"$R\",\"copy\":null,\"branch\":\"feat/done-unl\",\"base\":\"gone\",\"landed\":false}"
+eq  "12 a base that does not exist, the branch on the default: landed, as teardown reads it" \
+    "$(w5 no-base-main)" \
+    "\"work\":{\"repo\":\"$R\",\"copy\":null,\"branch\":\"feat/landed-pane\",\"base\":\"gone\",\"landed\":true}"
+rm -f "$H5/state/on-rel.meta" "$H5/state/no-base.meta" "$H5/state/no-base-main.meta"
 G worktree remove "$WTS/mason-open-w"
 out=$("$ROOT/bin/reeve-listing" --home "$H5")
 eq  "12 a copy removed reads null, the branch still shown"   "$(w5 open-w)" \
     "\"work\":{\"repo\":\"$R\",\"copy\":null,\"branch\":\"feat/open-w\",\"base\":\"main\",\"landed\":false}"
+
+echo "--- 13. landed where teardown reads it landed, and a copy never hidden ---"
+H6="$SCRATCH/home6"; mkdir -p "$H6/state/sessions/s-a" "$H6/errands"
+printf 'Aldric\n' > "$H6/state/sessions/s-a/name"; printf '%s\n' "$NOW" > "$H6/state/sessions/s-a/seen"
+R6="$SCRATCH/repo6"; W6="$SCRATCH/repo6.worktrees"
+G6() { git -C "$R6" -c user.email=r@invalid -c user.name=r -c commit.gpgsign=false "$@"; }
+git init -q -b main "$R6" 2>/dev/null || { git init -q "$R6" && git -C "$R6" symbolic-ref HEAD refs/heads/main; }
+G6 commit -q --allow-empty -m init
+G6 branch dev main
+# born <branch>   the record's branchMade=, as dispatch writes it: the ref's birth
+born() { printf 'branchMade=%s 0' "$(G6 rev-parse "refs/heads/$1")"; }
+# m6 <id> <lines...>, l6 <id> <lines...>   a record and its status under $H6
+m6() { local id=$1; shift; printf '%s\n' "$@" > "$H6/state/$id.meta"; }
+l6() { local id=$1; shift; mkdir -p "$H6/errands/$id"; printf '%s\n' "$@" > "$H6/errands/$id/status"; }
+w6() { printf '%s' "$out" | grep -o "\"id\":\"$1\".*" | sed 's/},{"id":.*//' | grep -o '"work":.*' | sed 's/}\]}$//'; }
+# (a) a mend chain: fix/mend-a stacked on feat/a, its tip fast-forwarded onto main
+G6 branch feat/a main; a_born=$(born feat/a)
+G6 checkout -q feat/a && G6 commit -q --allow-empty -m a
+G6 branch fix/mend-a feat/a; ma_born=$(born fix/mend-a)
+G6 checkout -q fix/mend-a && G6 commit -q --allow-empty -m mend
+G6 checkout -q main && G6 merge -q --ff-only fix/mend-a
+m6 a office=mason session=s-a 'target=w1|w1:p1' dispatched=x "repo=$R6" "worktree=$W6/mason-a" \
+   branch=feat/a base=main "$a_born"
+m6 mend-a office=mason session=s-a 'target=w1|w1:p2' dispatched=x "repo=$R6" "worktree=$W6/mason-mend-a" \
+   branch=fix/mend-a base=feat/a "$ma_born"
+m6 mend-freed office=mason session=s-a target= dispatched=x "repo=$R6" "worktree=$W6/mason-mend-freed" \
+   branch=fix/mend-a base=feat/a "$ma_born"
+# (b) feat/d based on dev, merged into main, dev untouched
+G6 checkout -q -b feat/d dev && G6 commit -q --allow-empty -m d && G6 checkout -q main
+G6 merge -q --no-edit --no-ff feat/d
+m6 d office=mason session=s-a 'target=w1|w1:p3' dispatched=x "repo=$R6" "worktree=$W6/mason-d" \
+   branch=feat/d base=dev
+m6 d-freed office=mason session=s-a target= dispatched=x "repo=$R6" "worktree=$W6/mason-d-freed" \
+   branch=feat/d base=dev
+# (c) the holding's default, from manors.md, a branch none of main, master, dev or develop
+G6 branch trunk main
+G6 checkout -q -b feat/t trunk && G6 commit -q --allow-empty -m t && G6 checkout -q trunk
+G6 merge -q --ff-only feat/t && G6 checkout -q main
+printf -- '- holding: six | manor: six | path: %s | base: trunk\n' "$R6" > "$H6/manors.md"
+m6 t office=mason session=s-a 'target=w1|w1:p4' dispatched=x holding=six "repo=$R6" \
+   "worktree=$W6/mason-t" branch=feat/t base=feat/gone
+m6 t-noholding office=mason session=s-a 'target=w1|w1:p5' dispatched=x "repo=$R6" \
+   "worktree=$W6/mason-t2" branch=feat/t base=feat/gone
+# (d) a long-lived name an errand's own branch= holds is never a landing place
+G6 branch develop main
+G6 checkout -q -b feat/v main && G6 commit -q --allow-empty -m v && G6 checkout -q develop
+G6 merge -q --ff-only feat/v && G6 checkout -q main
+m6 v office=mason session=s-a 'target=w1|w1:p6' dispatched=x "repo=$R6" "worktree=$W6/mason-v" \
+   branch=feat/v base=feat/gone
+m6 holds-develop office=mason session=s-a target= dispatched=x "repo=$R6" worktree= \
+   branch=develop base=main
+# (e) no commits of its own, uncommitted work in its copy, failed, freed
+G6 branch feat/z main; z_born=$(born feat/z)
+G6 worktree add -q "$W6/mason-z" feat/z
+printf 'wip\n' > "$W6/mason-z/wip.txt"
+m6 z office=mason session=s-a target= dispatched=x "repo=$R6" "worktree=$W6/mason-z" \
+   branch=feat/z base=main "$z_born"
+# (f) a working mason that has not committed yet
+G6 branch feat/w main; w_born=$(born feat/w)
+G6 worktree add -q "$W6/mason-w" feat/w
+m6 w office=mason session=s-a 'target=w1|w1:p7' dispatched=x "repo=$R6" "worktree=$W6/mason-w" \
+   branch=feat/w base=main "$w_born"
+# (g) landed and freed, but its copy still on disk
+G6 checkout -q -b feat/k main && G6 commit -q --allow-empty -m k && G6 checkout -q main
+k_born="branchMade=$(G6 rev-parse feat/k~1) 0"
+G6 merge -q --ff-only feat/k
+G6 worktree add -q "$W6/mason-k" feat/k 2>/dev/null || G6 worktree add -q -f "$W6/mason-k" feat/k
+m6 k office=mason session=s-a target= dispatched=x "repo=$R6" "worktree=$W6/mason-k" \
+   branch=feat/k base=main "$k_born"
+for i in a mend-a mend-freed d d-freed t t-noholding v holds-develop k; do l6 "$i" 'working: x' 'done: built'; done
+l6 z 'working: x' 'failed: x'; l6 w 'working: x'
+out=$("$ROOT/bin/reeve-listing" --home "$H6")
+eq  "13 a mend landed on main through its stack: landed" "$(w6 mend-a)" \
+    "\"work\":{\"repo\":\"$R6\",\"copy\":null,\"branch\":\"fix/mend-a\",\"base\":\"feat/a\",\"landed\":true}"
+nas "13 and freed, its copy gone: out, as its cleanup would take it" "$out" '"id":"mend-freed"'
+has "13 its original, on its own base"                         "$(w6 a)" '"landed":true'
+eq  "13 based on dev, merged into main, dev untouched: landed"   "$(w6 d)" \
+    "\"work\":{\"repo\":\"$R6\",\"copy\":null,\"branch\":\"feat/d\",\"base\":\"dev\",\"landed\":true}"
+has "13 on the holding's default from manors.md: landed"        "$(w6 t)" '"landed":true'
+has "13 the same branch with no holding: main is the default, not landed" "$(w6 t-noholding)" '"landed":false'
+has "13 on a long-lived name an errand's branch= holds: not landed" "$(w6 v)" '"landed":false'
+eq  "13 no commits of its own, a dirty copy, failed, freed: listed, not landed" "$(w6 z)" \
+    "\"work\":{\"repo\":\"$R6\",\"copy\":\"$W6/mason-z\",\"branch\":\"feat/z\",\"base\":\"main\",\"landed\":false}"
+has "13 and kept failed, as teardown refuses it"               "$out" '"id":"z","office":"mason","owner_reeve":"Aldric","hand_state":"failed"'
+eq  "13 a working mason with no commit yet: not landed"        "$(w6 w)" \
+    "\"work\":{\"repo\":\"$R6\",\"copy\":\"$W6/mason-w\",\"branch\":\"feat/w\",\"base\":\"main\",\"landed\":false}"
+eq  "13 landed and freed, its copy still on disk: kept"        "$(w6 k)" \
+    "\"work\":{\"repo\":\"$R6\",\"copy\":\"$W6/mason-k\",\"branch\":\"feat/k\",\"base\":\"main\",\"landed\":true}"
+# (h) teardown agrees on every landed and every refused one above
+if [ -x "$ROOT/bin/reeve-teardown" ]; then
+  tdr() { REEVE_HOME="$H6" "$ROOT/bin/reeve-teardown" "$1" --drop-branch --dry-run 2>&1; }
+  has "13 teardown reads the mend landed too"                  "$(tdr mend-freed)" 'landed-work checks passed'
+  has "13 teardown reads the dev-based one landed too"         "$(tdr d-freed)" 'landed-work checks passed'
+  nas "13 and the listing leaves that one out, freed, no copy" "$out" '"id":"d-freed"'
+  has "13 teardown refuses the dirty copy"                     "$(tdr z)" 'uncommitted'
+fi
+
+echo "--- 14. --merged only for a branch and a target that exist ---"
+H7="$SCRATCH/home7"; mkdir -p "$H7/state/sessions/s-a" "$H7/errands"
+printf 'Aldric\n' > "$H7/state/sessions/s-a/name"; printf '%s\n' "$NOW" > "$H7/state/sessions/s-a/seen"
+GITLOG="$SCRATCH/gitlog"; : > "$GITLOG"
+GW="$SCRATCH/gitwrap"; mkdir -p "$GW"
+realgit=$(command -v git)
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$GITLOG" "$realgit" > "$GW/git"
+chmod +x "$GW/git"
+m7() { local id=$1; shift; printf '%s\n' "$@" > "$H7/state/$id.meta"; }
+for i in 1 2 3; do
+  m7 "gone-$i" office=mason session=s-a 'target=w1|w1:p1' dispatched=x "repo=$R6" worktree= \
+     "branch=feat/never-$i" "base=feat/base-$i"
+  l7d="$H7/errands/gone-$i"; mkdir -p "$l7d"; printf 'working: x\n' > "$l7d/status"
+done
+m7 nobase office=mason session=s-a 'target=w1|w1:p2' dispatched=x "repo=$R6" worktree= \
+   branch=feat/d base=feat/nowhere
+mkdir -p "$H7/errands/nobase"; printf 'working: x\n' > "$H7/errands/nobase/status"
+out=$(PATH="$GW:$PATH" "$ROOT/bin/reeve-listing" --home "$H7")
+merged=$(grep -c -- '--merged' "$GITLOG")
+has "14 a branch that is gone: listed, no branch"              "$out" '"id":"gone-1"'
+nas "14 no --merged for a base that does not exist"            "$(cat "$GITLOG")" 'refs/heads/feat/nowhere'
+nas "14 none for a branch that is gone"                        "$(cat "$GITLOG")" 'refs/heads/feat/base-'
+eq  "14 only the default, asked once for the one live branch"  "$merged" 1
+eq  "14 one heads call for the one repository"                 "$(grep -c 'for-each-ref --format' "$GITLOG")" 1
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]
