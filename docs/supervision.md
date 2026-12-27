@@ -195,9 +195,11 @@ can show the changes the way a pull request does:
   is gone, `branch` once the ref is gone or the record marks it dropped, `base` whenever `branch`
   is. `work` itself is null when there is neither: a steward, or a record whose copy and branch were
   never made or are both gone.
-- `landed` is `git merge-base --is-ancestor <branch> <base>` in `repo`, or true for a branch the
-  record marks dropped. One read-only git call per branch, a second only when the first cannot
-  answer, with `GIT_OPTIONAL_LOCKS=0`, so polling never writes in a repository either.
+- `landed` is whether the branch is among `git for-each-ref --merged=<base>` in `repo`, or true
+  for a branch the record marks dropped. Two read-only git calls per repository and base, however
+  many errands share them (the branches there, and those on the base), never one per branch, with
+  `GIT_OPTIONAL_LOCKS=0`, so polling never writes in a repository either. A base that does not
+  exist merges nothing, so `landed` reads false there.
 - A finished errand (done or failed, nothing open) stays listed while its branch is unlanded: that is
   the open pull request. One whose work has landed and whose session is already freed leaves the
   list, as its cleanup would take it. Still open, a question or its pane, it stays.

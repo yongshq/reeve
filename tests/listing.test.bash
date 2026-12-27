@@ -545,6 +545,21 @@ if command -v python3 >/dev/null 2>&1; then
   v=$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(sorted(e["id"] for e in d["errands"]), [e["work"]["landed"] for e in d["errands"] if e["id"]=="failed-unl"])')
   eq  "12 parses, exactly these errands"                     "$v" "['done-diverge', 'done-unl', 'failed-unl', 'landed-pane', 'legacy', 'nothing', 'open-w', 'stew'] [False]"
 fi
+# A second base in the same repository: answered on its own, not main's. And
+# a base that does not exist merges nothing.
+G branch rel feat/done-unl
+m5 on-rel office=mason session=s-a 'target=w1|w1:p7' dispatched=x "repo=$R" worktree= \
+   branch=feat/done-unl base=rel
+m5 no-base office=mason session=s-a 'target=w1|w1:p8' dispatched=x "repo=$R" worktree= \
+   branch=feat/landed-pane base=gone
+l5 on-rel 'working: x'; l5 no-base 'working: x'
+out=$("$ROOT/bin/reeve-listing" --home "$H5")
+eq  "12 the same branch, landed on its own base"             "$(w5 on-rel)" \
+    "\"work\":{\"repo\":\"$R\",\"copy\":null,\"branch\":\"feat/done-unl\",\"base\":\"rel\",\"landed\":true}"
+has "12 and still unlanded on main for its other errand"     "$(w5 done-unl)" '"landed":false'
+eq  "12 a base that does not exist: shown, not landed"       "$(w5 no-base)" \
+    "\"work\":{\"repo\":\"$R\",\"copy\":null,\"branch\":\"feat/landed-pane\",\"base\":\"gone\",\"landed\":false}"
+rm -f "$H5/state/on-rel.meta" "$H5/state/no-base.meta"
 G worktree remove "$WTS/mason-open-w"
 out=$("$ROOT/bin/reeve-listing" --home "$H5")
 eq  "12 a copy removed reads null, the branch still shown"   "$(w5 open-w)" \

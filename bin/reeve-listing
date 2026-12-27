@@ -77,7 +77,8 @@
 #              null; `base` the branch it lands on, null with no branch;
 #              `landed` true when the branch is on its base (git merge-base
 #              --is-ancestor) or the record marks it dropped, false otherwise,
-#              no branch included. One read-only git call per branch. A reader
+#              no branch included. Two read-only git calls per repository
+#              and base, however many errands share them. A reader
 #              diffs `base...branch` in `repo`, and the copy for what is not
 #              yet committed. Additive, so still version 1: a reader tolerates
 #              its absence, from a reeve older than it
@@ -186,6 +187,31 @@ watch_of() {
   [ "$w" = yes ]
 }
 
+# refs_of <repo> <base>   into $HEADS every branch of the repository, and into
+# $MERGED those on refs/heads/<base>, one ref per line. Two read-only git calls
+# per repository and base, never one per branch: a listing polled every second
+# over a hundred errands in one repository would otherwise fork a hundred
+# times. Each answer kept for the rest of this run. GIT_OPTIONAL_LOCKS=0, so no
+# git call here ever writes in a repository. A base that does not exist merges
+# nothing, so nothing on it reads landed.
+ref_keys=() ref_heads=() ref_merged=()
+refs_of() {
+  local k="$1"$'\037'"$2" i=0 h m
+  while [ "$i" -lt ${#ref_keys[@]} ]; do
+    if [ "${ref_keys[$i]}" = "$k" ]; then HEADS=${ref_heads[$i]}; MERGED=${ref_merged[$i]}; return 0; fi
+    i=$((i + 1))
+  done
+  h=''; m=''
+  for i in ${!ref_keys[@]+"${!ref_keys[@]}"}; do
+    case ${ref_keys[$i]} in "$1"$'\037'*) h=${ref_heads[$i]}; break ;; esac
+  done
+  [ -n "$h" ] || h=$(GIT_OPTIONAL_LOCKS=0 git -C "$1" for-each-ref --format='%(refname)' refs/heads/ </dev/null)
+  [ -z "$2" ] || [ -z "$h" ] \
+    || m=$(GIT_OPTIONAL_LOCKS=0 git -C "$1" for-each-ref --merged="refs/heads/$2" --format='%(refname)' refs/heads/ </dev/null)
+  ref_keys+=("$k"); ref_heads+=("$h"); ref_merged+=("$m")
+  HEADS=$h; MERGED=$m
+}
+
 # One clock read. REEVE_NOW and REEVE_ATTN_NOW are the test suite's, as in
 # session_state and attn_now.
 t=$(date +%s)
@@ -268,25 +294,17 @@ for rec in "$@"; do
   [ -n "$st" ] || st=unknown
 
   # work: the copy and the branch the record names, for a reader that shows
-  # what they change. One read-only git call per branch, two only when the
-  # first cannot say: is it on its base, and if git could not answer, is it
-  # there at all. A branch the record marks dropped went only after it landed.
-  # GIT_OPTIONAL_LOCKS=0, so no git call here ever writes in the repository.
+  # what they change. A branch the record marks dropped went only after it
+  # landed. The rest is refs_of's, asked once per repository and base.
   wcopy=''; wbr=''; landed=false
   if [ -n "$repo" ]; then
     [ -n "$wt" ] && [ -d "$wt" ] && wcopy=$wt
     if [ -n "$dropped" ]; then
       landed=true
     elif [ -n "$br" ]; then
-      rc=2
-      [ -n "$base" ] && { GIT_OPTIONAL_LOCKS=0 git -C "$repo" merge-base --is-ancestor \
-                            "refs/heads/$br" "refs/heads/$base" </dev/null >/dev/null; rc=$?; }
-      case $rc in
-        0) wbr=$br; landed=true ;;
-        1) wbr=$br ;;
-        *) GIT_OPTIONAL_LOCKS=0 git -C "$repo" rev-parse --verify --quiet "refs/heads/$br" \
-             </dev/null >/dev/null && wbr=$br ;;
-      esac
+      refs_of "$repo" "$base"
+      case $NL$HEADS in *"${NL}refs/heads/$br$NL"*) wbr=$br ;; esac
+      [ -n "$wbr" ] && case $NL$MERGED in *"${NL}refs/heads/$br$NL"*) landed=true ;; esac
     fi
   fi
   # A finished errand whose work has landed, its session already freed, is
