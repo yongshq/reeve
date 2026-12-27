@@ -27,6 +27,11 @@
 #  11. a quiet reeve with no errand: dropped once its heartbeat is past
 #      session-stale, listed live while the documented gauge, run by its timer,
 #      keeps it fresh, and gone again past session-stale once nothing runs it
+#  12. work: an open errand's repo, copy, branch, base and landed off its
+#      record and git; a finished unlanded one kept, an open pull request; a
+#      finished landed one, its session freed, out; a steward, or a record
+#      with no copy or branch on disk, null work; never dispatched still out;
+#      and the repository untouched by the git it asks
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf 'ok    %s\n' "$1"; }
@@ -114,7 +119,7 @@ echo "--- 1. the golden document ---"
 out=$(L 2>"$SCRATCH/err"); rc=$?
 eq  "1 exit 0"                                              "$rc" 0
 eq  "1 nothing on stderr"                                   "$(cat "$SCRATCH/err")" ''
-GOLD='{"version":1,"reeves":[{"name":"Aldric","session":{"backend":"hall","name":"default","pane_id":"w1:p1"},"live":true},{"name":"Bran","session":{"backend":"herdr","name":null,"pane_id":"w4:p2"},"live":true},{"name":"Cedric","session":{"backend":"hall","name":"default","pane_id":"w2:p1"},"live":false}],"errands":[{"id":"fix-auth","office":"mason","owner_reeve":"Aldric","hand_state":"needs-decision","question":"Which base?","open":1,"waiting":false,"idle":false,"wedged":false,"since":{"waiting":null,"idle":null,"wedged":null},"session":{"backend":"hall","name":"default","pane_id":"w1:p3"}},{"id":"orphan","office":"scribe","owner_reeve":"Cedric","hand_state":"working","question":null,"open":0,"waiting":false,"idle":false,"wedged":false,"since":{"waiting":null,"idle":null,"wedged":null},"session":{"backend":"hall","name":"default","pane_id":"w2:p5"}},{"id":"scout-x","office":"scout","owner_reeve":"Bran","hand_state":"done","question":null,"open":0,"waiting":false,"idle":false,"wedged":false,"since":{"waiting":null,"idle":null,"wedged":null},"session":{"backend":"herdr","name":null,"pane_id":"w4:p7"}},{"id":"silent","office":"warden","owner_reeve":"Aldric","hand_state":"absent","question":null,"open":0,"waiting":false,"idle":false,"wedged":false,"since":{"waiting":null,"idle":null,"wedged":null},"session":{"backend":"herdr","name":null,"pane_id":null}}]}'
+GOLD='{"version":1,"reeves":[{"name":"Aldric","session":{"backend":"hall","name":"default","pane_id":"w1:p1"},"live":true},{"name":"Bran","session":{"backend":"herdr","name":null,"pane_id":"w4:p2"},"live":true},{"name":"Cedric","session":{"backend":"hall","name":"default","pane_id":"w2:p1"},"live":false}],"errands":[{"id":"fix-auth","office":"mason","owner_reeve":"Aldric","hand_state":"needs-decision","question":"Which base?","open":1,"waiting":false,"idle":false,"wedged":false,"since":{"waiting":null,"idle":null,"wedged":null},"session":{"backend":"hall","name":"default","pane_id":"w1:p3"},"work":null},{"id":"orphan","office":"scribe","owner_reeve":"Cedric","hand_state":"working","question":null,"open":0,"waiting":false,"idle":false,"wedged":false,"since":{"waiting":null,"idle":null,"wedged":null},"session":{"backend":"hall","name":"default","pane_id":"w2:p5"},"work":null},{"id":"scout-x","office":"scout","owner_reeve":"Bran","hand_state":"done","question":null,"open":0,"waiting":false,"idle":false,"wedged":false,"since":{"waiting":null,"idle":null,"wedged":null},"session":{"backend":"herdr","name":null,"pane_id":"w4:p7"},"work":null},{"id":"silent","office":"warden","owner_reeve":"Aldric","hand_state":"absent","question":null,"open":0,"waiting":false,"idle":false,"wedged":false,"since":{"waiting":null,"idle":null,"wedged":null},"session":{"backend":"herdr","name":null,"pane_id":null},"work":null}]}'
 eq  "1 exactly the document"                                "$out" "$GOLD"
 if command -v python3 >/dev/null 2>&1; then
   printf '%s' "$out" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; rc=$?
@@ -465,6 +470,85 @@ else
   has "11 session-stale from config, unchanged"               "$(LQ $((t + 1200)))" "$ROW"
   nas "11 and past it, gone"                                  "$(LQ $((t + 1201)))" '"name":"Hugh"'
 fi
+
+echo "--- 12. work: the copy and branch each errand holds ---"
+H5="$SCRATCH/home5"; mkdir -p "$H5/state/sessions" "$H5/errands"
+R="$SCRATCH/repo5"; WTS="$SCRATCH/repo5.worktrees"
+G() { git -C "$R" -c user.email=r@invalid -c user.name=r -c commit.gpgsign=false "$@"; }
+git init -q -b main "$R" 2>/dev/null || { git init -q "$R" && git -C "$R" symbolic-ref HEAD refs/heads/main; }
+G commit -q --allow-empty -m init
+G branch feat/open-w main
+G worktree add -q "$WTS/mason-open-w" feat/open-w
+git -C "$WTS/mason-open-w" -c user.email=r@invalid -c user.name=r -c commit.gpgsign=false \
+  commit -q --allow-empty -m 'open work'
+for b in feat/done-unl fix/failed-unl; do
+  G checkout -q -b "$b" main && G commit -q --allow-empty -m "$b"
+done
+G checkout -q main
+G branch feat/done-landed main
+G branch feat/landed-pane main
+mkdir -p "$H5/state/sessions/s-a" "$H5/state/sessions/s-lone"
+printf 'Aldric\n' > "$H5/state/sessions/s-a/name";  printf '%s\n' "$NOW" > "$H5/state/sessions/s-a/seen"
+printf 'Lonny\n'  > "$H5/state/sessions/s-lone/name"; printf '%s\n' "$((NOW - 9000))" > "$H5/state/sessions/s-lone/seen"
+# m5 <id> <lines...>   a record under $H5; l5 <id> <lines...> its status
+m5() { local id=$1; shift; printf '%s\n' "$@" > "$H5/state/$id.meta"; }
+l5() { local id=$1; shift; mkdir -p "$H5/errands/$id"; printf '%s\n' "$@" > "$H5/errands/$id/status"; }
+# wk <id> <branch>   a mason's work keys, its copy where dispatch puts it
+wk() { printf '%s\n' "repo=$R" "worktree=$WTS/mason-$1" "branch=$2" base=main; }
+
+m5 open-w office=mason session=s-a 'target=w1|w1:p3' dispatched=x $(wk open-w feat/open-w)
+l5 open-w 'working: building'
+m5 done-unl office=mason session=s-a target= dispatched=x $(wk done-unl feat/done-unl)
+l5 done-unl 'working: x' 'done: committed'
+m5 failed-unl office=mason session=s-a target= dispatched=x $(wk failed-unl fix/failed-unl)
+l5 failed-unl 'working: x' 'failed: tests red'
+m5 done-landed office=mason session=s-lone target= dispatched=x $(wk done-landed feat/done-landed)
+l5 done-landed 'working: x' 'done: landed'
+m5 landed-pane office=mason session=s-a 'target=w1|w1:p9' dispatched=x $(wk landed-pane feat/landed-pane)
+l5 landed-pane 'working: x' 'done: landed'
+m5 done-dropped office=mason session=s-a target= dispatched=x $(wk done-dropped feat/done-dropped) \
+   branchDropped=2026-10-01T10:00:00
+l5 done-dropped 'working: x' 'done: landed'
+m5 done-diverge office=mason session=s-a target= dispatched=x $(wk done-diverge feat/done-landed)
+l5 done-diverge 'working: x' 'needs-decision [key=k]: which?' 'done: anyway'
+m5 stew office=steward session=s-a 'target=w1|w1:p4' dispatched=x "repo=$R" worktree= branch= base=main
+l5 stew 'working: tidying'
+m5 nothing office=mason session=s-a 'target=w1|w1:p5' dispatched=x $(wk nothing feat/nothing)
+l5 nothing 'working: starting'
+m5 never office=mason session=s-a $(wk never feat/open-w)
+m5 legacy office=scout session=s-a 'target=w1|w1:p6' dispatched=x
+l5 legacy 'working: reading'
+
+snapr() { (cd "$R" && find . | sort; find . -type f -exec cksum {} + | sort); }
+before=$(snapr)
+out=$("$ROOT/bin/reeve-listing" --home "$H5" 2>"$SCRATCH/err5"); rc=$?
+eq  "12 exit 0, nothing on stderr"                          "$rc $(cat "$SCRATCH/err5")" '0 '
+eq  "12 the repository is byte for byte the same"            "$(snapr)" "$before"
+# w5 <id>   that errand's work value, as the document has it
+w5() { printf '%s' "$out" | grep -o "\"id\":\"$1\".*" | sed 's/},{"id":.*//' | grep -o '"work":.*' | sed 's/}\]}$//'; }
+eq  "12 an open errand: repo, copy, branch, base, not landed" "$(w5 open-w)" \
+    "\"work\":{\"repo\":\"$R\",\"copy\":\"$WTS/mason-open-w\",\"branch\":\"feat/open-w\",\"base\":\"main\",\"landed\":false}"
+eq  "12 finished, unlanded, freed: kept, copy gone reads null" "$(w5 done-unl)" \
+    "\"work\":{\"repo\":\"$R\",\"copy\":null,\"branch\":\"feat/done-unl\",\"base\":\"main\",\"landed\":false}"
+has "12 failed and unlanded is kept as well"                 "$out" '"id":"failed-unl","office":"mason","owner_reeve":"Aldric","hand_state":"failed"'
+nas "12 finished, landed, freed: out"                        "$out" '"id":"done-landed"'
+nas "12 finished, branch dropped, freed: out"                "$out" '"id":"done-dropped"'
+nas "12 and a gone reeve owning only that is not listed"     "$out" '"name":"Lonny"'
+eq  "12 finished and landed, its pane still open: kept, landed" "$(w5 landed-pane)" \
+    "\"work\":{\"repo\":\"$R\",\"copy\":null,\"branch\":\"feat/landed-pane\",\"base\":\"main\",\"landed\":true}"
+has "12 landed with a question open stays: a divergence"     "$out" '"id":"done-diverge"'
+eq  "12 a steward: null work"                                "$(w5 stew)" '"work":null'
+eq  "12 a copy never made and no branch: null work"          "$(w5 nothing)" '"work":null'
+eq  "12 a record naming no repo: null work"                  "$(w5 legacy)" '"work":null'
+nas "12 one never dispatched is still out"                   "$out" '"id":"never"'
+if command -v python3 >/dev/null 2>&1; then
+  v=$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(sorted(e["id"] for e in d["errands"]), [e["work"]["landed"] for e in d["errands"] if e["id"]=="failed-unl"])')
+  eq  "12 parses, exactly these errands"                     "$v" "['done-diverge', 'done-unl', 'failed-unl', 'landed-pane', 'legacy', 'nothing', 'open-w', 'stew'] [False]"
+fi
+G worktree remove "$WTS/mason-open-w"
+out=$("$ROOT/bin/reeve-listing" --home "$H5")
+eq  "12 a copy removed reads null, the branch still shown"   "$(w5 open-w)" \
+    "\"work\":{\"repo\":\"$R\",\"copy\":null,\"branch\":\"feat/open-w\",\"base\":\"main\",\"landed\":false}"
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

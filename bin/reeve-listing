@@ -25,7 +25,9 @@
 #                "hand_state":"needs-decision","question":"Which base?","open":1,
 #                "waiting":false,"idle":false,"wedged":false,
 #                "since":{"waiting":null,"idle":null,"wedged":null},
-#                "session":{"backend":"hall","name":"default","pane_id":"w1:p3"}}]}
+#                "session":{"backend":"hall","name":"default","pane_id":"w1:p3"},
+#                "work":{"repo":"/src/app","copy":"/src/app.worktrees/mason-fix-auth",
+#                        "branch":"feat/fix-auth","base":"main","landed":false}}]}
 #
 # One line, no spaces. A session's `name` is null where its backend cannot say
 # (herdr). A reader showing one backend's panes filters on `session.backend`:
@@ -48,7 +50,10 @@
 #              one idle past session-stale read gone at once. A heartbeat
 #              cannot tell idle from crashed sooner; see session_state
 #   errands    each record that was dispatched and is not torn down, a finished
-#              one included until its cleanup
+#              one included until its cleanup: a finished one whose branch is
+#              still not on its base stays until it lands, an open pull request.
+#              Left out early: one finished, nothing open, its session freed
+#              (no target) and its work landed, so only its cleanup is to come
 #   hand_state the reconciled state, bin/reeve-lib.sh's status_reconcile:
 #              working, needs-decision, blocked, done, failed, unknown, absent
 #   question   the newest open question, or null; `open` how many are open
@@ -63,6 +68,19 @@
 #              across a watch that stops and starts again, so a reader rings a
 #              flag once per (errand, flag, since), not once per rise. A new
 #              silence, or a screen that moved, is a new `since`
+#   work       what the hand's copy and branch hold, off the record's repo=,
+#              worktree=, branch= and base=, or null when neither is there to
+#              show: a steward, which has neither, or a record whose copy and
+#              branch are both gone. `repo` the primary checkout, `copy` the
+#              local copy while its directory exists, else null; `branch` while
+#              the ref exists and the record has not marked it dropped, else
+#              null; `base` the branch it lands on, null with no branch;
+#              `landed` true when the branch is on its base (git merge-base
+#              --is-ancestor) or the record marks it dropped, false otherwise,
+#              no branch included. One read-only git call per branch. A reader
+#              diffs `base...branch` in `repo`, and the copy for what is not
+#              yet committed. Additive, so still version 1: a reader tolerates
+#              its absence, from a reeve older than it
 #
 # Exit 1, with one line on stderr and nothing on stdout, only when the home
 # cannot be read. Nothing else is ever said on stderr.
@@ -203,7 +221,7 @@ meta_awk='
       }
       close(f)
       if (!torn && (v["target"] != "" || v["dispatched"] != ""))
-        printf "%s\037%s\037%s\037%s\037%s\037%s\037%s\037\n", f, v["office"], v["reeve"], v["session"], v["backend"], v["place"], v["target"]
+        printf "%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037\n", f, v["office"], v["reeve"], v["session"], v["backend"], v["place"], v["target"], v["repo"], v["worktree"], v["branch"], v["base"], v["branchDropped"]
     }
     exit
   }'
@@ -221,6 +239,7 @@ for rec in "$@"; do
   IFS=$'\037'; set -- $rec; unset IFS
   id=${1##*/}; id=${id%.meta}
   office=${2:-}; reeve=${3:-}; own=${4:-}; backend=${5:-}; place=${6:-}; target=${7:-}
+  repo=${8:-}; wt=${9:-}; br=${10:-}; base=${11:-}; dropped=${12:-}
   valid_id "$id" || continue
   office_canon "$office" office
   # A record without the key predates hall, as every reader takes it.
@@ -232,7 +251,6 @@ for rec in "$@"; do
   elif valid_reeve_name "$reeve"; then owner=$reeve
   else owner=''
   fi
-  [ -n "$own" ] && owners="$owners$own$NL"
 
   # The log's one reader, once. Its last open decision is the newest asked.
   st=''; open=0; question=''
@@ -248,6 +266,45 @@ for rec in "$@"; do
   unset IFS
   case $open in ''|*[!0-9]*) open=0 ;; esac
   [ -n "$st" ] || st=unknown
+
+  # work: the copy and the branch the record names, for a reader that shows
+  # what they change. One read-only git call per branch, two only when the
+  # first cannot say: is it on its base, and if git could not answer, is it
+  # there at all. A branch the record marks dropped went only after it landed.
+  # GIT_OPTIONAL_LOCKS=0, so no git call here ever writes in the repository.
+  wcopy=''; wbr=''; landed=false
+  if [ -n "$repo" ]; then
+    [ -n "$wt" ] && [ -d "$wt" ] && wcopy=$wt
+    if [ -n "$dropped" ]; then
+      landed=true
+    elif [ -n "$br" ]; then
+      rc=2
+      [ -n "$base" ] && { GIT_OPTIONAL_LOCKS=0 git -C "$repo" merge-base --is-ancestor \
+                            "refs/heads/$br" "refs/heads/$base" </dev/null >/dev/null; rc=$?; }
+      case $rc in
+        0) wbr=$br; landed=true ;;
+        1) wbr=$br ;;
+        *) GIT_OPTIONAL_LOCKS=0 git -C "$repo" rev-parse --verify --quiet "refs/heads/$br" \
+             </dev/null >/dev/null && wbr=$br ;;
+      esac
+    fi
+  fi
+  # A finished errand whose work has landed, its session already freed, is
+  # left out as its cleanup would leave it: only its teardown is still to
+  # come. Finished and unlanded stays, an open pull request until it lands.
+  case $st in
+    done|failed) [ "$open" = 0 ] && [ "$landed" = true ] && [ -z "$target" ] && continue ;;
+  esac
+  [ -n "$own" ] && owners="$owners$own$NL"
+  if [ -n "$wcopy" ] || [ -n "$wbr" ]; then
+    js "$repo";  w="{\"repo\":$J"
+    js "$wcopy"; w="$w,\"copy\":$J"
+    js "$wbr";   w="$w,\"branch\":$J"
+    if [ -n "$wbr" ]; then js "$base"; else J=null; fi
+    w="$w,\"base\":$J,\"landed\":$landed}"
+  else
+    w=null
+  fi
 
   waiting=false; idle=false; wedged=false
   # Each flag's `since`: the first field of the latch that raised it, or null
@@ -290,7 +347,7 @@ for rec in "$@"; do
   e="$e,\"since\":{\"waiting\":$sw,\"idle\":$si,\"wedged\":$sd}"
   js "$backend";  e="$e,\"session\":{\"backend\":$J"
   js "$place";    e="$e,\"name\":$J"
-  js "$PANE";     e="$e,\"pane_id\":$J}}"
+  js "$PANE";     e="$e,\"pane_id\":$J},\"work\":$w}"
   errands="$errands${errands:+,}$e"
 done
 

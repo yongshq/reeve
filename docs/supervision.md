@@ -184,3 +184,22 @@ turns on at the moment the sentry wakes for it.
   steer, or a poll that reads it `working`. `wedged`: a line written since, a steer, a screen that
   moved, or a poll that reads it `settled` or `waiting`.
 - It writes nothing, delivers no notification and touches no heartbeat, in any session.
+
+### Each errand's `work`
+
+Beside the flags, each errand carries `work`, what its local copy and branch hold, so a multiplexer
+can show the changes the way a pull request does:
+`{"repo":"<primary checkout>","copy":"<local copy>"|null,"branch":"<name>"|null,"base":"<name>"|null,"landed":false}`.
+
+- Off the record's `repo=`, `worktree=`, `branch=` and `base=`. `copy` is null once its directory
+  is gone, `branch` once the ref is gone or the record marks it dropped, `base` whenever `branch`
+  is. `work` itself is null when there is neither: a steward, or a record whose copy and branch were
+  never made or are both gone.
+- `landed` is `git merge-base --is-ancestor <branch> <base>` in `repo`, or true for a branch the
+  record marks dropped. One read-only git call per branch, a second only when the first cannot
+  answer, with `GIT_OPTIONAL_LOCKS=0`, so polling never writes in a repository either.
+- A finished errand (done or failed, nothing open) stays listed while its branch is unlanded: that is
+  the open pull request. One whose work has landed and whose session is already freed leaves the
+  list, as its cleanup would take it. Still open, a question or its pane, it stays.
+- The diff to show is `<base>...<branch>` in `repo`; what the hand has not committed is in `copy`.
+- Additive: `version` stays 1, and a reader tolerates `work` missing, from an older reeve.
