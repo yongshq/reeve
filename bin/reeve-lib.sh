@@ -824,15 +824,19 @@ reeve_workspace() {
 # of the command itself (pane_store, seat_rival, and a command before its first
 # `$(seat_rival)`), since one made inside `$(...)` is lost with it. A long
 # running loop (the sentry) clears _REEVE_WS_KEY each poll to read it afresh.
+# A live read asked and not answered (a timeout, a busy server) sets
+# _REEVE_WS_UNREAD, so pane_store keeps the workspace it recorded rather than
+# write the variable's, possibly the one the pane left, over it.
 reeve_workspace_load() {
   local key w=''
   [ "${HALL_ENV:-}" = 1 ] || return 0
   key="${HALL_WORKSPACE_ID:-}|${HALL_PANE_ID:-}|${HALL_SOCKET_PATH:-}|${REEVE_HAND:-}"
   [ "${_REEVE_WS_KEY:-}" = "$key" ] && return 0
-  _REEVE_WS_KEY=$key _REEVE_WS=''
+  _REEVE_WS_KEY=$key _REEVE_WS='' _REEVE_WS_UNREAD=''
   [ -n "${HALL_WORKSPACE_ID:-}" ] || return 0
   if [ -n "${HALL_PANE_ID:-}" ] && [ -n "${HALL_SOCKET_PATH:-}" ] && [ -z "${REEVE_HAND:-}" ]; then
     w=$("$REEVE_ROOT_D/bin/reeve-backend" call own_workspace --backend hall 2>/dev/null | head -n 1)
+    [ -n "$w" ] || _REEVE_WS_UNREAD=1
   fi
   [ -n "$w" ] || w=$HALL_WORKSPACE_ID
   _REEVE_WS=$(printf '%s%s' "$w" "${HALL_SOCKET_PATH:+@$HALL_SOCKET_PATH}" | tr -d '[:space:]')
@@ -1499,7 +1503,11 @@ session_names() { # session_names <sid>   every name the record held, current la
 # pane_store <sid>   record the pane, when there is one and it moved. With it,
 # what strict seating reads (seat_rival): the workspace the pane sits in,
 # `workspace`, and the harness this process runs under, `harness-pid`
-# (harness_store).
+# (harness_store). A hall pane whose live read went unanswered keeps the
+# workspace recorded for this same pane: the variable it would fall back to
+# names the workspace the pane started in, and once it has moved, writing that
+# would free the seat it sits in now (group_seats no longer holds it) until its
+# next good read. With none recorded for the pane, the variable, as before.
 pane_store() {
   local d p w b='' n='' rest; p=$(reeve_pane); [ -n "$p" ] || return 0
   d=$(session_dir "$1")
@@ -1507,6 +1515,8 @@ pane_store() {
   reeve_workspace_load; w=$(reeve_workspace)
   if [ -z "$w" ]; then
     rm -f "$d/workspace" 2>/dev/null
+  elif [ -n "${_REEVE_WS_UNREAD:-}" ] && [ -s "$d/workspace" ] && [ "$(session_pane "$1")" = "$p" ]; then
+    :
   elif [ "$(head -n 1 "$d/workspace" 2>/dev/null)" != "$w" ]; then
     printf '%s\n' "$w" > "$d/workspace.$$" 2>/dev/null && mv -f "$d/workspace.$$" "$d/workspace" \
       || rm -f "$d/workspace.$$"

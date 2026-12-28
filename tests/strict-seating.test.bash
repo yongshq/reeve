@@ -819,6 +819,7 @@ printf '%s |sock=%s\n' "$*" "${HALL_SOCKET_PATH-}" >> "$LOG14"
 [ "${HALL_SOCKET_PATH-}" = "$SOCK14" ] || exit 1
 case "$1 ${2:-}" in
   'pane get')
+    [ -n "${FAIL14:-}" ] && [ "$(cat "$FAIL14" 2>/dev/null)" = "$3" ] && exit 1
     w=$(awk -v p="$3" '$1 == p { print $2; exit }' "$PANES14" 2>/dev/null)
     [ -n "$w" ] || { printf '{"error":{"code":"pane_not_found"}}\n' >&2; exit 1; }
     printf '{"result":{"pane":{"pane_id":"%s","tab_id":"%s:t1","workspace_id":"%s"}}}\n' "$3" "$w" "$w" ;;
@@ -870,6 +871,27 @@ eq "14 and takes that workspace as its own group, labelled" "w1@$SOCK:Bran" \
 out=$(live_as g "$HG" w2:p5 w2 "$N" 2>&1); rc=$?
 eq "14 one in the workspace it moved to is refused" "1" "$rc"
 has "14 naming the reeve that sits there now" "$out" "reeve Aldric (session a) already holds this workspace"
+# One Aldric command whose read of its own pane goes unanswered (a timeout, a
+# busy server): its record keeps w2, never the variable's w1, so the workspace
+# it sits in stays held and the one it left stays free.
+FAIL14="$SCRATCH/fail14"; export FAIL14; printf 'w1:p2\n' > "$FAIL14"
+: > "$LOG14"
+live_as a "$HA" w1:p2 w1 "$ROOT/bin/reeve-status" >/dev/null 2>&1
+eq "14 an unanswered read was asked" "1" "$([ "$(pane_gets)" -ge 1 ] && echo 1)"
+: > "$FAIL14"
+eq "14 an unanswered read keeps the workspace it recorded" "w2@$SOCK" "$(cat "$(SESS a)/workspace" 2>/dev/null)"
+out=$(live_as g "$HG" w2:p5 w2 "$N" 2>&1); rc=$?
+eq "14 so one in the workspace it moved to is still refused" "1" "$rc"
+has "14 still naming the reeve that sits there" "$out" "reeve Aldric (session a) already holds this workspace"
+# A first record with the read unanswered: the variable, as before.
+printf 'w1:p7\n' > "$FAIL14"
+out=$(live_as n "$HG" w1:p7 w1 bash -c '. "$1"; pane_store n; cat "$(session_dir n)/workspace"' _ "$LIB" 2>/dev/null)
+eq "14 a first record, unread: the variable" "w1@$SOCK" "$out"
+# Recorded for another pane: that pane's workspace is not this one's.
+printf 'w1:p8\n' > "$FAIL14"
+out=$(live_as n "$HG" w1:p8 w3 bash -c '. "$1"; pane_store n; cat "$(session_dir n)/workspace"' _ "$LIB" 2>/dev/null)
+eq "14 a record of another pane, unread: the variable" "w3@$SOCK" "$out"
+: > "$FAIL14"
 # One hall call per command: the seat asked again in a subshell, and the
 # record, read once.
 : > "$LOG14"

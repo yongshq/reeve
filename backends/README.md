@@ -118,7 +118,9 @@ the pane started in, and a pane moved since leaves it naming the old one, which 
 A pane whose workspace cannot be read falls back to `$HALL_WORKSPACE_ID`, as before; with that unset
 there is no own workspace, as before. The seat strict seating records for a reeve on hall, its
 `workspace`, is read the same live way (`own_workspace`), so a reeve whose pane moved holds the
-workspace it sits in now and lets go of the one it left, whatever it runs after the move. The one
+workspace it sits in now and lets go of the one it left, whatever it runs after the move. A command
+whose read goes unanswered keeps the seat already recorded for that pane, never writing
+`$HALL_WORKSPACE_ID` over it; only a first record for the pane falls back to the variable. The one
 exception is its hands: while a hand tab of its errands is still open in the workspace it left, its
 recorded group (`group.<backend>`) there stays its seat too, and lets go once the last of those tabs
 closes, read afresh at each ask (`group_seats` in `bin/reeve-lib.sh`). A reeve holds its group for
