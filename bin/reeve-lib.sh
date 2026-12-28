@@ -1546,8 +1546,11 @@ session_names() { # session_names <sid>   every name the record held, current la
 # the one it started in, which it may have left or come back to. Both are held,
 # fail closed: `workspace` keeps the recorded one, and `workspace.unread` holds
 # the variable's when it differs, read as a second seat (seat_rival,
-# group_seats) until the next good read takes it away. With none recorded for
-# the pane, the variable, as before.
+# group_seats) while its harness runs (workspace_unread), and only against a
+# session that would take a new seat (seat_rival), until the next good read of
+# status, brief, adopt, doctor, name, the sentry's poll or a resume takes it
+# away, or bin/reeve-session-end does. With none recorded for the pane, the variable, as
+# before.
 pane_store() {
   local d p w v='' b='' n='' rest; p=$(reeve_pane); [ -n "$p" ] || return 0
   d=$(session_dir "$1")
@@ -1603,6 +1606,18 @@ place_store() {
   printf 'hall %s\n' "$n" > "$d/place.$$" 2>/dev/null && mv -f "$d/place.$$" "$d/place" || rm -f "$d/place.$$"
 }
 
+# workspace_unread <sid>   the second seat pane_store held for that record
+# while a read of its pane went unanswered (`workspace.unread`), only while the
+# harness it recorded still runs. A reeve that crashed or ended never makes the
+# good read that takes the file away, so a harness gone, or none recorded to go
+# by, holds nothing by it. Nothing when there is none.
+workspace_unread() {
+  local f; f="$(session_dir "$1")/workspace.unread"
+  [ -f "$f" ] || return 0
+  [ "$(harness_state "$1")" = alive ] || return 0
+  head -n 1 "$f" 2>/dev/null | tr -d '[:space:]'
+}
+
 # --- strict seating -----------------------------------------------------------
 # One live reeve per pane, and one per workspace (a herdr or hall group). A
 # session that would become a reeve where another live reeve sits does not: no
@@ -1629,7 +1644,8 @@ place_store() {
 # by that harness, the reeve carried on.
 #
 # Its workspace is the one its pane sits in (`workspace`, and `workspace.unread`
-# too while the last read of that pane went unanswered, pane_store), or the
+# too while the last read of that pane went unanswered and its harness runs,
+# against a session taking a new seat only, pane_store), or the
 # group its hands open in (`group.<backend>`) while that is still its seat
 # (group_seats): a workspace its pane left stays its own only while its hand
 # tabs are open there. A holder lets go at once when it is provably gone whatever its
@@ -1713,7 +1729,7 @@ HARNESS_SHARERS_EOF
 # newest of those its holder's harness ran, so a /clear's predecessor is never
 # named in its place.
 seat_rival() {
-  local me pane ws b mine rank f d k n kp kw ku kg how kh top
+  local me pane ws b mine rank fresh='' f d k n kp kw ku kg how kh top
   me=$(reeve_session); [ -n "$me" ] || return 1
   [ -z "${REEVE_HAND:-}" ] || return 1
   # No record to sit beside, no seat to read: hall is not asked.
@@ -1724,7 +1740,7 @@ seat_rival() {
   mine=$(harness_pid)
   rank=''
   if [ -z "$(session_name "$me")" ] && [ -z "$(harness_sharers "$mine" "$me")" ]; then
-    rank=$(seat_rank_of 999999999999 9999999999)
+    rank=$(seat_rank_of 999999999999 9999999999); fresh=yes
   fi
   [ -n "$rank" ] || { [ -n "$mine" ] && rank=$(harness_rank "$mine"); }
   [ -n "$rank" ] || rank=$(pane_rank "$me")
@@ -1740,12 +1756,17 @@ seat_rival() {
       how=pane
     elif [ -n "$ws" ]; then
       kw=$(head -n 1 "$d/workspace" 2>/dev/null | tr -d '[:space:]')
-      ku=$(head -n 1 "$d/workspace.unread" 2>/dev/null | tr -d '[:space:]')
+      # The second seat an unanswered read held (workspace_unread) refuses only
+      # a session that would take a new seat here. A reeve already seated, by
+      # name or by the harness its /clear replaced, is never refused by it: its
+      # own good reads put it here, and the rival's file may name the workspace
+      # it left long since.
+      ku=''; [ -n "$fresh" ] && ku=$(workspace_unread "$k")
       if pane_eq "$kw" "$ws" || pane_eq "$ku" "$ws"; then
         how=workspace
       else
         kg=$(head -n 1 "$d/group.$b" 2>/dev/null | tr -d '[:space:]')
-        pane_eq "$kg" "$ws" && group_seats "$k" "$b" && how=workspace
+        pane_eq "$kg" "$ws" && group_seats "$k" "$b" "${fresh:-seated}" && how=workspace
       fi
     fi
     [ -n "$how" ] || continue
@@ -1982,15 +2003,19 @@ group_known() { # group_known <sid> <backend>   the stored id, or nothing
 # holds it. A holder with no pane, a reeve in a plain terminal, holds while its
 # heartbeat is fresh. A group that is no longer its holder's seat
 # (group_seats: a workspace its pane left, with no hand of its open there) is
-# held by nobody, so a reeve sitting in it now may label it.
+# held by nobody, so a reeve sitting in it now may label it. Nor is one held
+# against this reeve only by its holder's unanswered read (`workspace.unread`)
+# when this reeve's own recorded seat (`workspace`) is that very workspace: a
+# good read seated it there, as seat_rival judges it.
 #
 # Given <name>, a record under that same name is this reeve's own past, by the
 # name rule: no two live reeves share one. It holds nothing against this one
 # once holder_live says it is gone, so a reeve relaunched in another pane can
 # go back to the workspace its hands are in.
 group_held_elsewhere() {
-  local me=$1 b=$2 n=${3:-} pane d k p g
+  local me=$1 b=$2 n=${3:-} pane ws d k p g seated
   pane=$(reeve_pane)
+  ws=$(head -n 1 "$(session_dir "$me")/workspace" 2>/dev/null | tr -d '[:space:]')
   for d in "$REEVE_HOME_D"/state/sessions/*; do
     [ -f "$d/group.$b" ] || continue
     k=$(basename "$d"); [ "$k" = "$me" ] && continue
@@ -2004,16 +2029,19 @@ group_held_elsewhere() {
       [ "$(session_state "$k")" = alive ] || continue
     fi
     g=$(head -n 1 "$d/group.$b" 2>/dev/null)
-    [ -n "$g" ] && group_seats "$k" "$b" && printf '%s\n' "$g"
+    seated=''; pane_eq "$g" "$ws" && seated=seated
+    [ -n "$g" ] && group_seats "$k" "$b" "$seated" && printf '%s\n' "$g"
   done
   return 0
 }
 
-# group_seats <sid> <backend>   0 when that record's group (`group.<backend>`)
-# is still a seat of its reeve: it is the workspace the record's pane sits in
-# (`workspace`, or `workspace.unread` while a read of that pane went
-# unanswered, pane_store), the record has no such workspace (a plain terminal, where the
-# group is the only one it has), it bears no name to look its hands up by, or
+# group_seats <sid> <backend> [seated]   0 when that record's group
+# (`group.<backend>`) is still a seat of its reeve: it is the workspace the
+# record's pane sits in (`workspace`, or `workspace.unread` while a read of that
+# pane went unanswered and its harness runs, workspace_unread, never when asked
+# for a reeve already `seated` there, seat_rival and group_held_elsewhere), the
+# record has no such workspace (a plain terminal, where the group is the only
+# one it has), it bears no name to look its hands up by, or
 # hands of its name still run there (group_keeps_hands). A reeve whose pane
 # moved keeps the workspace it left only while its hand tabs are open there:
 # `group.<backend>` is rewritten only by reeve_group, at its next name or
@@ -2029,7 +2057,7 @@ group_seats() {
   kw=$(head -n 1 "$d/workspace" 2>/dev/null | tr -d '[:space:]')
   [ -n "$kw" ] || return 0
   pane_eq "$kg" "$kw" && return 0
-  pane_eq "$kg" "$(head -n 1 "$d/workspace.unread" 2>/dev/null | tr -d '[:space:]')" && return 0
+  if [ "${3:-}" != seated ]; then pane_eq "$kg" "$(workspace_unread "$1")" && return 0; fi
   n=$(session_name "$1"); [ -n "$n" ] || return 0
   group_keeps_hands "$REEVE_ROOT_D/bin" "$2" "$n" "$kg"
 }

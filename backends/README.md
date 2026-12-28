@@ -123,10 +123,19 @@ whose read goes unanswered knows neither workspace for sure: the seat recorded f
 move since leaves stale, nor `$HALL_WORKSPACE_ID`, the one the pane started in, which it may have
 left or come back to. So it holds both, failing closed: `workspace` keeps the recorded one, and
 `workspace.unread` holds the variable's while the two differ, read as a second seat until the next
-good read takes it away. That command's own seat check goes by the recorded one, as its last good
-read did: this session's record for the pane, else, after a `/clear`, the record of the session it
-replaced on that same pane and harness, so an unread never refuses a `/clear` or a resume a good read
-would let through. Only with none recorded for the pane does it fall back to the variable. A pane
+good read takes it away: one by `reeve-status`, `reeve-brief`, `reeve-adopt`, `reeve-doctor`,
+`reeve-name`, the sentry's poll or a resume in `reeve-session-start`, never by `reeve-dispatch`, which
+records no seat (a reeve that dispatches ran a brief first); `bin/reeve-session-end` takes it away
+too. That second seat refuses only a session that would take a new seat in it, one with no name
+and no named record sharing its live harness, and only while the harness of the reeve whose read
+went unanswered still runs (`workspace_unread` in `bin/reeve-lib.sh`): a named reeve, its `/clear`
+or its resume is never refused by another reeve's `workspace.unread`, nor kept from labelling the
+workspace its own seat records as its group, and a crashed reeve's leaves its old workspace free to
+label. That command's own seat check goes by the recorded one, as its
+last good read did: this session's record for the pane, else, after a `/clear`, the record of the
+session it replaced on that same pane and harness, so its own unread refuses a `/clear` or a resume
+only where a good read would too, as long as the pane moved no more than once since its last good
+read. Only with none recorded for the pane does it fall back to the variable. A pane
 moved into another reeve's workspace and never read there since is let through for that one
 command: neither value names where it now sits. The one
 exception is its hands: while a hand tab of its errands is still open in the workspace it left, its

@@ -37,6 +37,10 @@ input=$(cat) || exit 0
 sid=$(hook_session "$input")
 [ -n "$sid" ] && name=$(session_name "$sid") && [ -n "$name" ] || exit 0
 
+# An ended session never makes the good read that takes away the second seat an
+# unanswered read held (`workspace.unread`, pane_store), so it goes here.
+rm -f "$(session_dir "$sid")/workspace.unread" 2>/dev/null
+
 fail() { hook_log session-end "$sid" "$1, no trail left"; exit 0; }
 
 command -v python3 >/dev/null 2>&1 || fail 'python3 not on PATH'

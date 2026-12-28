@@ -44,7 +44,10 @@
 #      live once per command, and lets go of the one it left, its group
 #      record there included, once no hand tab of its is open there; a read
 #      unanswered holds both workspaces it might sit in, and judges its own
-#      command, a /clear or resume included, by the one its pane recorded
+#      command, a /clear or resume included, by the one its pane recorded;
+#      that second seat refuses only a session taking a new seat, never a
+#      reeve seated by good reads nor its /clear, holds nothing once its
+#      harness is gone, and reeve-session-end takes it away
 #  15. records with no heartbeat are read quietly by successor_of,
 #      session_ended and pane_superseded
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -1021,6 +1024,85 @@ printf 'wA:p1\n' > "$FAIL14"
 out=$(live_as a "$HA" wA:p1 wA bash -c '. "$1"; seat_rival' _ "$LIB" 2>/dev/null); rc=$?
 eq "14 SI: unread once w9 is recorded: refused, naming Aldric" "0:c Aldric workspace" "$rc:$out"
 : > "$FAIL14"
+
+# A rival's unread second seat refuses only a session taking a new seat.
+# Aldric (older) moves w9 -> wA, read; Bran (newer) sits down in w9 by good
+# reads. One Aldric read unanswered holds w9 again (`workspace.unread`): a
+# nameless newcomer there is refused by it, Bran and its /clear never are.
+unread_moved_setup() { # unread_moved_setup <home> <from ws> <to ws>   Aldric, unread
+  fresh "$1"
+  harness; HA=$H
+  harness; HB=$H
+  harness; HF=$H
+  printf '%s:p1 %s\n%s:p2 %s\n%s:p3 %s\n' "$2" "$2" "$2" "$2" "$2" "$2" > "$PANES14"
+  : > "$LABELS14"; : > "$FAIL14"
+  live_as a "$HA" "$2:p1" "$2" "$N" >/dev/null 2>&1
+  printf '%s:p1 %s\n%s:p2 %s\n%s:p3 %s\n' "$2" "$3" "$2" "$2" "$2" "$2" > "$PANES14"
+  live_as a "$HA" "$2:p1" "$2" "$ROOT/bin/reeve-status" >/dev/null 2>&1
+}
+unread_moved_setup rival-unread w9 wA
+out=$(live_as b "$HB" w9:p2 w9 "$N" 2>/dev/null); rc=$?
+eq "14 RU: Bran sits down in the workspace Aldric left" "0:Bran" "$rc:$out"
+printf 'w9:p1\n' > "$FAIL14"
+live_as a "$HA" w9:p1 w9 "$ROOT/bin/reeve-status" >/dev/null 2>&1
+: > "$FAIL14"
+eq "14 RU: Aldric, unread, holds w9 as a second seat" "wA@$SOCK w9@$SOCK" \
+  "$(cat "$(SESS a)/workspace" 2>/dev/null) $(cat "$(SESS a)/workspace.unread" 2>/dev/null)"
+out=$(live_as b "$HB" w9:p2 w9 "$BRIEF" t14ru "$REPO" --office scout 2>&1); rc=$?
+eq "14 RU: Bran, seated by good reads, still briefs" "0" "$rc"
+hasnt "14 RU: never refused by Aldric's side file" "$out" "already holds this workspace"
+trail "w9:p2@$SOCK" b Bran clear
+out=$(hook_in b2 clear | live_as b2 "$HB" w9:p2 w9 "$START" 2>&1)
+hasnt "14 RU: Bran's /clear is no stranger here" "$out" "Not a reeve here"
+eq "14 RU: and keeps its name" "Bran" "$(cat "$(SESS b2)/name" 2>/dev/null)"
+out=$(live_as b2 "$HB" w9:p2 w9 "$N" 2>&1)
+hasnt "14 RU: and keeps the workspace it sits in to label" "$out" "no workspace of this reeve's"
+eq "14 RU: its group, still w9" "w9@$SOCK" "$(cat "$(SESS b2)/group.hall" 2>/dev/null)"
+out=$(live_as b2 "$HB" w9:p2 w9 bash -c '. "$1"; group_held_elsewhere b2 hall' _ "$LIB" 2>/dev/null)
+eq "14 RU: never held against it by Aldric's side file" "" "$out"
+out=$(live_as z "$HF" wZ:p1 wZ bash -c '. "$1"; group_seats a hall' _ "$LIB" 2>/dev/null); rc=$?
+eq "14 RU: asked for no seated reeve, the side file holds Aldric's group" "0" "$rc"
+live_as b2 "$HB" w9:p2 w9 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
+eq "14 RU: and adopts its errand" "0:b2" "$rc:$(owner t14ru)"
+out=$(live_as f "$HF" w9:p3 w9 "$N" 2>&1); rc=$?
+eq "14 RU: a nameless newcomer in w9 is still refused" "1" "$rc"
+has "14 RU: by Aldric's side file" "$out" "reeve Aldric (session a) already holds this workspace"
+live_as a "$HA" w9:p1 w9 "$ROOT/bin/reeve-status" >/dev/null 2>&1
+out=$(live_as f "$HF" w9:p3 w9 bash -c '. "$1"; seat_rival' _ "$LIB" 2>/dev/null)
+eq "14 RU: Aldric's next good read lets go: Bran's seat is what holds w9" "b2 Bran workspace" "$out"
+
+# A crashed reeve never makes the good read that takes its side file away, so
+# the file holds nothing once its harness is gone: a new reeve in the workspace
+# it left labels it as its own group.
+unread_moved_setup crashed-unread wF wG
+eq "14 CU: Aldric's group, the workspace it left" "wF@$SOCK" "$(cat "$(SESS a)/group.hall" 2>/dev/null)"
+printf 'wF:p1\n' > "$FAIL14"
+live_as a "$HA" wF:p1 wF "$ROOT/bin/reeve-status" >/dev/null 2>&1
+: > "$FAIL14"
+eq "14 CU: unread, wF held as a second seat" "wF@$SOCK" "$(cat "$(SESS a)/workspace.unread" 2>/dev/null)"
+live_as b "$HB" wF:p2 wF bash -c '. "$1"; group_seats a hall' _ "$LIB" >/dev/null 2>&1; rc=$?
+eq "14 CU: its group held by the side file while Aldric's harness runs" "0:wF@$SOCK" \
+  "$rc:$(live_as b "$HB" wF:p2 wF bash -c '. "$1"; workspace_unread a' _ "$LIB" 2>/dev/null)"
+kill "$HA" 2>/dev/null; wait "$HA" 2>/dev/null
+live_as b "$HB" wF:p2 wF bash -c '. "$1"; group_seats a hall' _ "$LIB" >/dev/null 2>&1; rc=$?
+eq "14 CU: its harness gone, its side file holds nothing" "1:" \
+  "$rc:$(live_as b "$HB" wF:p2 wF bash -c '. "$1"; workspace_unread a' _ "$LIB" 2>/dev/null)"
+out=$(live_as b "$HB" wF:p2 wF bash -c '. "$1"; group_held_elsewhere b hall' _ "$LIB" 2>/dev/null)
+eq "14 CU: nor holds Aldric's group against a new reeve" "" "$out"
+out=$(live_as b "$HB" wF:p2 wF "$N" 2>&1); rc=$?
+eq "14 CU: a new reeve there is named" "0" "$rc"
+hasnt "14 CU: with a workspace to label" "$out" "no workspace of this reeve's"
+eq "14 CU: and labels the workspace Aldric left" "wF@$SOCK:Bran" \
+  "$(cat "$(SESS b)/group.hall" 2>/dev/null):$(awk '$1 == "wF" { print $2 }' "$LABELS14" | tail -n 1)"
+
+# An ended session's side file goes with it.
+unread_moved_setup end-unread wH wI
+printf 'wH:p1\n' > "$FAIL14"
+live_as a "$HA" wH:p1 wH "$ROOT/bin/reeve-status" >/dev/null 2>&1
+: > "$FAIL14"
+eq "14 EU: unread, a side file" "yes" "$([ -e "$(SESS a)/workspace.unread" ] && echo yes || echo no)"
+hook_in a startup SessionEnd prompt_input_exit | live_as a "$HA" wH:p1 wH "$ROOT/bin/reeve-session-end" >/dev/null 2>&1
+eq "14 EU: reeve-session-end takes it away" "no" "$([ -e "$(SESS a)/workspace.unread" ] && echo yes || echo no)"
 
 printf '\n--- 15. records with no heartbeat are read quietly ---\n'
 # A `seen` never written reads as none, as ever, with no message of the
