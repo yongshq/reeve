@@ -42,7 +42,9 @@
 #  13. a record sharing a live harness, with no heartbeat, is read quietly
 #  14. a hall reeve whose pane moved holds the workspace it sits in now, read
 #      live once per command, and lets go of the one it left, its group
-#      record there included, once no hand tab of its is open there
+#      record there included, once no hand tab of its is open there; a read
+#      unanswered holds both workspaces it might sit in, and judges its own
+#      command, a /clear or resume included, by the one its pane recorded
 #  15. records with no heartbeat are read quietly by successor_of,
 #      session_ended and pane_superseded
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -904,10 +906,14 @@ out=$(live_as a "$HA" w1:p2 w1 bash -c '. "$1"; reeve_workspace_load; printf "%s
   printf "w1:p2 w1\n" > "$PANES14"; reeve_workspace_load; printf "%s " "$(reeve_workspace)";
   _REEVE_WS_KEY=; reeve_workspace' _ "$LIB")
 eq "14 cached in a command, afresh once cleared" "w2@$SOCK w2@$SOCK w1@$SOCK:2" "$out:$(pane_gets)"
-# Unread: the variable, as before. Unset: none, and hall is not asked.
+# Unread: the workspace this pane recorded for the session, else the
+# variable, as before. Unset: none, and hall is not asked.
 : > "$PANES14"; : > "$LOG14"
 out=$(live_as a "$HA" w1:p2 w1 bash -c '. "$1"; reeve_workspace' _ "$LIB" 2>"$SCRATCH/err14")
-eq "14 a pane hall cannot read: the variable, quietly" "w1@$SOCK:1:" "$out:$(pane_gets):$(cat "$SCRATCH/err14")"
+eq "14 a pane hall cannot read: its record of that pane, quietly" "w2@$SOCK:1:" "$out:$(pane_gets):$(cat "$SCRATCH/err14")"
+: > "$LOG14"
+out=$(live_as z "$HG" w1:p2 w1 bash -c '. "$1"; reeve_workspace' _ "$LIB" 2>"$SCRATCH/err14")
+eq "14 no record of that pane: the variable, quietly" "w1@$SOCK:1:" "$out:$(pane_gets):$(cat "$SCRATCH/err14")"
 : > "$LOG14"
 out=$(REEVE_HALL_BIN="$LIVE/hall" env REEVE_HARNESS_PID="$HA" HALL_ENV=1 HALL_PANE_ID=w1:p2 HALL_SOCKET_PATH="$SOCK" \
   bash -c '. "$1"; reeve_workspace' _ "$LIB")
@@ -915,11 +921,106 @@ eq "14 no HALL_WORKSPACE_ID: no workspace, nothing asked" ":0" "$out:$(pane_gets
 printf 'w1:p2 w2\n' > "$PANES14"; : > "$LOG14"
 out=$(REEVE_HAND=x live_as a "$HA" w1:p2 w1 bash -c '. "$1"; reeve_workspace' _ "$LIB")
 eq "14 never asked from a hand" "w1@$SOCK:0" "$out:$(pane_gets)"
-out=$(REEVE_HALL_SOCKET=/elsewhere.sock live_as a "$HA" w1:p2 w1 bash -c '. "$1"; reeve_workspace' _ "$LIB")
+out=$(REEVE_HALL_SOCKET=/elsewhere.sock live_as z "$HG" w1:p2 w1 bash -c '. "$1"; reeve_workspace' _ "$LIB")
 eq "14 never of a server other than its pane's" "w1@$SOCK:0" "$out:$(pane_gets)"
 : > "$LOG14"
 out=$(REEVE_HOME="$SCRATCH/home-none" live_as a "$HA" w1:p2 w1 bash -c '. "$1"; seat_rival' _ "$LIB" 2>/dev/null)
 eq "14 no sessions recorded: no seat, nothing asked" ":0" "$out:$(pane_gets)"
+
+# Moved away, read, moved back, then one read unanswered: the workspace it
+# recorded (w6) is as stale as the variable once was. Neither is known good,
+# so both are held (`workspace` and `workspace.unread`) until the next good
+# read, which takes the stale one away.
+fresh moved-back
+harness; HA=$H
+harness; HF=$H
+harness; HG=$H
+printf 'w5:p1 w5\nw5:p2 w5\nw6:p3 w6\n' > "$PANES14"; : > "$LABELS14"; : > "$FAIL14"
+eq "14 MB: the reeve is named in w5" "Aldric" "$(live_as a "$HA" w5:p1 w5 "$N" 2>/dev/null)"
+printf 'w5:p1 w6\nw5:p2 w5\nw6:p3 w6\n' > "$PANES14"
+live_as a "$HA" w5:p1 w5 "$ROOT/bin/reeve-status" >/dev/null 2>&1
+eq "14 MB: moved away, read: w6" "w6@$SOCK" "$(cat "$(SESS a)/workspace" 2>/dev/null)"
+printf 'w5:p1 w5\nw5:p2 w5\nw6:p3 w6\n' > "$PANES14"; printf 'w5:p1\n' > "$FAIL14"
+live_as a "$HA" w5:p1 w5 "$ROOT/bin/reeve-status" >/dev/null 2>&1
+: > "$FAIL14"
+eq "14 MB: moved back, unread: both held" "w6@$SOCK w5@$SOCK" \
+  "$(cat "$(SESS a)/workspace" 2>/dev/null) $(cat "$(SESS a)/workspace.unread" 2>/dev/null)"
+out=$(live_as f "$HF" w5:p2 w5 "$N" 2>&1); rc=$?
+eq "14 MB: one in the workspace it came back to is refused" "1" "$rc"
+has "14 MB: naming the reeve back there" "$out" "reeve Aldric (session a) already holds this workspace"
+out=$(live_as g "$HG" w6:p3 w6 "$N" 2>&1); rc=$?
+eq "14 MB: the one it left, unread, is held too" "1" "$rc"
+has "14 MB: naming the same reeve" "$out" "reeve Aldric (session a) already holds this workspace"
+live_as a "$HA" w5:p1 w5 "$ROOT/bin/reeve-status" >/dev/null 2>&1
+eq "14 MB: the next good read records w5 alone" "w5@$SOCK:no" \
+  "$(cat "$(SESS a)/workspace" 2>/dev/null):$([ -e "$(SESS a)/workspace.unread" ] && echo yes || echo no)"
+out=$(live_as g "$HG" w6:p3 w6 "$N" 2>/dev/null); rc=$?
+eq "14 MB: then the one it left is free" "0:Bran" "$rc:$out"
+out=$(live_as f "$HF" w5:p2 w5 "$N" 2>&1); rc=$?
+eq "14 MB: and the one it sits in still held" "1" "$rc"
+
+# In the command itself, unread: its own seat is the workspace this pane
+# recorded for it (a /clear: the session it replaced, same harness, same
+# pane), not the variable's. Bran's harness is older; Aldric moved w7 -> w8
+# and Bran sat down in w7. Aldric is judged as a good read judges it.
+seat_moved_setup() {
+  fresh "$1"
+  harness; HB=$H
+  harness; HA=$H
+  printf 'w7:p1 w7\nw7:p2 w7\n' > "$PANES14"; : > "$LABELS14"; : > "$FAIL14"
+  live_as a "$HA" w7:p1 w7 "$N" >/dev/null 2>&1
+  printf 'w7:p1 w8\nw7:p2 w7\n' > "$PANES14"
+  live_as a "$HA" w7:p1 w7 "$ROOT/bin/reeve-status" >/dev/null 2>&1
+}
+seat_moved_setup seat-unread
+eq "14 SU: Aldric moved to w8" "w8@$SOCK" "$(cat "$(SESS a)/workspace" 2>/dev/null)"
+out=$(live_as b "$HB" w7:p2 w7 "$N" 2>/dev/null); rc=$?
+eq "14 SU: Bran, the older harness, sits down in w7" "0:Bran" "$rc:$out"
+out=$(live_as a "$HA" w7:p1 w7 bash -c '. "$1"; seat_rival' _ "$LIB" 2>/dev/null); rc=$?
+eq "14 SU: a good read: Aldric holds its seat" "1:" "$rc:$out"
+printf 'w7:p1\n' > "$FAIL14"
+out=$(live_as a "$HA" w7:p1 w7 bash -c '. "$1"; seat_rival' _ "$LIB" 2>/dev/null); rc=$?
+eq "14 SU: unread: the same, never refused by the workspace it left" "1:" "$rc:$out"
+trail "w7:p1@$SOCK" a Aldric clear
+out=$(hook_in a2 clear | live_as a2 "$HA" w7:p1 w7 "$START" 2>&1)
+hasnt "14 SU: its /clear, unread, is no stranger here" "$out" "Not a reeve here"
+eq "14 SU: and keeps its name" "Aldric" "$(live_as a2 "$HA" w7:p1 w7 bash -c '. "$1"; session_name a2' _ "$LIB" 2>/dev/null)"
+: > "$FAIL14"
+seat_moved_setup seat-unread-resume
+live_as b "$HB" w7:p2 w7 "$N" >/dev/null 2>&1
+kill "$HA" 2>/dev/null; wait "$HA" 2>/dev/null
+harness; HA=$H
+printf 'w7:p1\n' > "$FAIL14"
+out=$(hook_in a resume | live_as a "$HA" w7:p1 w7 "$START" 2>&1)
+hasnt "14 SU: its restart resumed there, unread, is no stranger either" "$out" "Not a reeve here"
+: > "$FAIL14"
+out=$(hook_in a resume | live_as a "$HA" w7:p1 w7 "$START" 2>&1)
+hasnt "14 SU: as with a good read" "$out" "Not a reeve here"
+
+# The other way: Aldric (older) sits in w9, Bran moves its pane in from wA.
+# Unread, Bran's command is judged by the workspace its pane recorded, so
+# once one command recorded w9 it is refused, as a good read refuses it.
+# Before any (only refused commands ran there, which record nothing), its
+# record and its variable both say wA: unknowable, it passes, the accepted
+# limit.
+fresh seat-into
+harness; HC=$H
+harness; HA=$H
+printf 'w9:p1 w9\nwA:p1 wA\n' > "$PANES14"; : > "$LABELS14"; : > "$FAIL14"
+live_as c "$HC" w9:p1 w9 "$N" >/dev/null 2>&1
+live_as a "$HA" wA:p1 wA "$N" >/dev/null 2>&1
+printf 'w9:p1 w9\nwA:p1 w9\n' > "$PANES14"
+out=$(live_as a "$HA" wA:p1 wA bash -c '. "$1"; seat_rival' _ "$LIB" 2>/dev/null); rc=$?
+eq "14 SI: moved into w9, a good read: refused, naming Aldric" "0:c Aldric workspace" "$rc:$out"
+printf 'wA:p1\n' > "$FAIL14"
+out=$(live_as a "$HA" wA:p1 wA bash -c '. "$1"; seat_rival' _ "$LIB" 2>/dev/null); rc=$?
+eq "14 SI: unread, nothing recorded there yet: passes, the accepted limit" "1:" "$rc:$out"
+: > "$FAIL14"
+live_as a "$HA" wA:p1 wA "$ROOT/bin/reeve-status" >/dev/null 2>&1
+printf 'wA:p1\n' > "$FAIL14"
+out=$(live_as a "$HA" wA:p1 wA bash -c '. "$1"; seat_rival' _ "$LIB" 2>/dev/null); rc=$?
+eq "14 SI: unread once w9 is recorded: refused, naming Aldric" "0:c Aldric workspace" "$rc:$out"
+: > "$FAIL14"
 
 printf '\n--- 15. records with no heartbeat are read quietly ---\n'
 # A `seen` never written reads as none, as ever, with no message of the

@@ -119,8 +119,16 @@ A pane whose workspace cannot be read falls back to `$HALL_WORKSPACE_ID`, as bef
 there is no own workspace, as before. The seat strict seating records for a reeve on hall, its
 `workspace`, is read the same live way (`own_workspace`), so a reeve whose pane moved holds the
 workspace it sits in now and lets go of the one it left, whatever it runs after the move. A command
-whose read goes unanswered keeps the seat already recorded for that pane, never writing
-`$HALL_WORKSPACE_ID` over it; only a first record for the pane falls back to the variable. The one
+whose read goes unanswered knows neither workspace for sure: the seat recorded for that pane, which a
+move since leaves stale, nor `$HALL_WORKSPACE_ID`, the one the pane started in, which it may have
+left or come back to. So it holds both, failing closed: `workspace` keeps the recorded one, and
+`workspace.unread` holds the variable's while the two differ, read as a second seat until the next
+good read takes it away. That command's own seat check goes by the recorded one, as its last good
+read did: this session's record for the pane, else, after a `/clear`, the record of the session it
+replaced on that same pane and harness, so an unread never refuses a `/clear` or a resume a good read
+would let through. Only with none recorded for the pane does it fall back to the variable. A pane
+moved into another reeve's workspace and never read there since is let through for that one
+command: neither value names where it now sits. The one
 exception is its hands: while a hand tab of its errands is still open in the workspace it left, its
 recorded group (`group.<backend>`) there stays its seat too, and lets go once the last of those tabs
 closes, read afresh at each ask (`group_seats` in `bin/reeve-lib.sh`). A reeve holds its group for
