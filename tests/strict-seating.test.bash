@@ -1153,6 +1153,40 @@ out=$(live_as b "$HB" wE:p2 wE "$DISPATCH" t14mx --dry-run 2>&1); rc=$?
 eq "14 MX: nor dispatches, a dry run included" "1" "$rc"
 has "14 MX: saying why" "$out" "reeve Aldric (session a) already holds this workspace"
 
+# The same, but Aldric's group follows it to wF first (its dispatch there
+# calls reeve_group), so back in wE it sits by its recorded seat while its
+# group still names wF. No group rule holds wE against Bran then: Bran's
+# reeve-name, outranked in its seat, still labels nothing and makes nothing,
+# and Aldric's next reeve-name takes wE back.
+fresh moved-back-grouped
+harness; HA=$H
+harness; HB=$H
+printf 'wE:p1 wE\nwE:p2 wE\n' > "$PANES14"; : > "$LABELS14"; : > "$FAIL14"
+live_as a "$HA" wE:p1 wE "$N" >/dev/null 2>&1
+printf 'wE:p1 wF\nwE:p2 wE\n' > "$PANES14"
+live_as a "$HA" wE:p1 wE "$ROOT/bin/reeve-status" >/dev/null 2>&1
+out=$(live_as a "$HA" wE:p1 wE bash -c '. "$1"; reeve_group "$2" hall Aldric' _ "$LIB" "$ROOT/bin" 2>/dev/null)
+eq "14 MXv: Aldric's group follows it to wF" "wF@$SOCK:wF@$SOCK:Aldric" \
+  "$out:$(cat "$(SESS a)/group.hall" 2>/dev/null):$(awk '$1 == "wF" { print $2 }' "$LABELS14" | tail -n 1)"
+out=$(live_as b "$HB" wE:p2 wE "$N" 2>/dev/null); rc=$?
+eq "14 MXv: Bran sits down in wE and labels it" "0:Bran:Bran" \
+  "$rc:$out:$(awk '$1 == "wE" { print $2 }' "$LABELS14" | tail -n 1)"
+printf 'wE:p1 wE\nwE:p2 wE\n' > "$PANES14"
+live_as a "$HA" wE:p1 wE "$ROOT/bin/reeve-status" >/dev/null 2>&1
+eq "14 MXv: Aldric moved back into wE, its group still wF" "wE@$SOCK:wF@$SOCK" \
+  "$(cat "$(SESS a)/workspace" 2>/dev/null):$(cat "$(SESS a)/group.hall" 2>/dev/null)"
+: > "$LOG14"
+out=$(live_as b "$HB" wE:p2 wE "$N" 2>&1); rc=$?
+eq "14 MXv: Bran's reeve-name keeps its name" "0" "$rc"
+has "14 MXv: and labels nothing, naming Aldric" "$out" \
+  "no workspace of this reeve's to label Bran: reeve Aldric (session a) already holds the one it sits in"
+hasnt "14 MXv: no workspace renamed" "$(cat "$LOG14")" "workspace rename"
+hasnt "14 MXv: none made" "$(cat "$LOG14")" "workspace create"
+out=$(live_as a "$HA" wE:p1 wE "$N" 2>&1); rc=$?
+hasnt "14 MXv: Aldric's next reeve-name finds wE to label" "$out" "no workspace of this reeve's"
+eq "14 MXv: and relabels wE Aldric, its group again" "0:wE@$SOCK:Aldric" \
+  "$rc:$(cat "$(SESS a)/group.hall" 2>/dev/null):$(awk '$1 == "wE" { print $2 }' "$LABELS14" | tail -n 1)"
+
 printf '\n--- 15. records with no heartbeat are read quietly ---\n'
 # A `seen` never written reads as none, as ever, with no message of the
 # shell's: `< seen 2>/dev/null` said one, its input redirection failing before

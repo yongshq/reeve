@@ -80,8 +80,14 @@ s=$(reeve_session)
 # And it never makes a workspace, only relabels the own or known one
 # (REEVE_GROUP_NO_CREATE): making one at every session start left an empty one
 # behind each time. Dispatch makes it then.
+#
+# Nor from a named reeve another live reeve outranks in the seat it sits in
+# (seat_rival), as the nameless one is refused above: that seat is the other
+# reeve's, so this one labels nothing, workspace or tab, whatever group either
+# record names. The holder's group may still name a workspace it moved out of
+# and back from, so no group rule alone can see it there.
 label_group() {
-  local bin b err
+  local bin b err rival rn
   [ -z "${REEVE_HAND:-}" ] || return 0
   [ "${HERDR_ENV:-}" = 1 ] || [ "${HALL_ENV:-}" = 1 ] || return 0
   bin=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -92,6 +98,11 @@ label_group() {
       hall)  [ "${HALL_ENV:-}" = 1 ] && [ -n "${HALL_PANE_ID:-}" ] && [ -n "${HALL_SOCKET_PATH:-}" ] || return 0 ;;
       herdr) [ "${HERDR_ENV:-}" = 1 ] && [ -z "${HALL_ENV:-}" ] || return 0 ;;
     esac
+    if rival=$(seat_rival); then
+      rn=${rival#* }; rn=${rn%% *}
+      warn "backend '$b' had no workspace of this reeve's to label $1: reeve $rn (session ${rival%% *}) already holds the one it sits in"
+      return 0
+    fi
     REEVE_GROUP_NO_CREATE=1 reeve_group "$bin" "$b" "$1" >/dev/null \
       || warn "backend '$b' had no workspace of this reeve's to label $1, so its next dispatch makes one"
     # The reeve's own tab too, never any other: the backend checks it is
