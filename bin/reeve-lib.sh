@@ -1725,11 +1725,12 @@ HARNESS_SHARERS_EOF
 # seat_rival   "<sid> <name> pane|workspace" of the live reeve holding this
 # session's seat, rc 0, else nothing and rc 1. A named session ranks by its
 # harness; one with no name after every holder, unless a named record shares
-# its live harness (the one its /clear replaced). The session reported is the
-# newest of those its holder's harness ran, so a /clear's predecessor is never
-# named in its place.
+# its live harness (the one its /clear replaced) (seat_rank). The session
+# reported is the newest of those its holder's harness ran, so a /clear's
+# predecessor is never named in its place, and one holding the seat only by an
+# unanswered read (`workspace.unread`) is named only when no other holds it.
 seat_rival() {
-  local me pane ws b mine rank fresh='' f d k n kp kw ku kg how kh top
+  local me pane ws b mine rank fresh='' f d k n kp kw ku kg how weak held='' kh top
   me=$(reeve_session); [ -n "$me" ] || return 1
   [ -z "${REEVE_HAND:-}" ] || return 1
   # No record to sit beside, no seat to read: hall is not asked.
@@ -1738,20 +1739,15 @@ seat_rival() {
   [ -n "$pane$ws" ] || return 1
   b=herdr; [ "${HALL_ENV:-}" = 1 ] && b=hall
   mine=$(harness_pid)
-  rank=''
-  if [ -z "$(session_name "$me")" ] && [ -z "$(harness_sharers "$mine" "$me")" ]; then
-    rank=$(seat_rank_of 999999999999 9999999999); fresh=yes
-  fi
-  [ -n "$rank" ] || { [ -n "$mine" ] && rank=$(harness_rank "$mine"); }
-  [ -n "$rank" ] || rank=$(pane_rank "$me")
-  [ -n "$rank" ] || rank=$(seat_rank_of "$(date +%s)" 9999999999)
+  rank=$(seat_rank "$me" "$mine")
+  [ "$rank" = "$(seat_rank_of 999999999999 9999999999)" ] && fresh=yes
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     d=$(dirname "$f"); k=$(basename "$d")
     [ "$k" = "$me" ] && continue
     n=$(session_name "$k"); [ -n "$n" ] || continue
     kp=$(session_pane "$k" | tr -d '[:space:]')
-    how=''
+    how=''; weak=''
     if [ -n "$pane" ] && pane_eq "$kp" "$pane"; then
       how=pane
     elif [ -n "$ws" ]; then
@@ -1760,13 +1756,18 @@ seat_rival() {
       # a session that would take a new seat here. A reeve already seated, by
       # name or by the harness its /clear replaced, is never refused by it: its
       # own good reads put it here, and the rival's file may name the workspace
-      # it left long since.
+      # it left long since. It is the weaker match, so a reeve whose recorded
+      # seat or group is here is the one named, whatever the glob order.
       ku=''; [ -n "$fresh" ] && ku=$(workspace_unread "$k")
-      if pane_eq "$kw" "$ws" || pane_eq "$ku" "$ws"; then
+      if pane_eq "$kw" "$ws"; then
         how=workspace
       else
         kg=$(head -n 1 "$d/group.$b" 2>/dev/null | tr -d '[:space:]')
-        pane_eq "$kg" "$ws" && group_seats "$k" "$b" "${fresh:-seated}" && how=workspace
+        if pane_eq "$kg" "$ws" && group_seats "$k" "$b" seated; then
+          how=workspace
+        elif pane_eq "$ku" "$ws"; then
+          how=workspace; weak=yes
+        fi
       fi
     fi
     [ -n "$how" ] || continue
@@ -1778,12 +1779,33 @@ seat_rival() {
         k=$top; n=$(session_name "$top")
       fi
     fi
+    if [ -n "$weak" ]; then
+      [ -n "$held" ] || held="$k $n $how"
+      continue
+    fi
     printf '%s %s %s\n' "$k" "$n" "$how"
     return 0
   done <<SEAT_RIVAL_EOF
 $(grep -l . "$REEVE_HOME_D"/state/sessions/*/name 2>/dev/null)
 SEAT_RIVAL_EOF
-  return 1
+  [ -n "$held" ] || return 1
+  printf '%s\n' "$held"
+}
+
+# seat_rank <sid> <this harness pid>   that session's place in the seat order,
+# as seat_rival ranks it: one with no name after every holder (fresh), unless
+# a named record shares its live harness (the one its /clear replaced); else
+# by its harness, else by its own pane record, else after every seat already
+# taken.
+seat_rank() {
+  local me=$1 mine=$2 r=''
+  if [ -z "$(session_name "$me")" ] && [ -z "$(harness_sharers "$mine" "$me")" ]; then
+    seat_rank_of 999999999999 9999999999; return 0
+  fi
+  [ -n "$mine" ] && r=$(harness_rank "$mine")
+  [ -n "$r" ] || r=$(pane_rank "$me")
+  [ -n "$r" ] || r=$(seat_rank_of "$(date +%s)" 9999999999)
+  printf '%s\n' "$r"
 }
 
 # seat_holds <sid> pane|workspace <this harness pid> <this rank>   0 when that
@@ -1793,7 +1815,7 @@ SEAT_RIVAL_EOF
 # holds nothing. None recorded: never a pane, a workspace while its pane is
 # not provably superseded or vacant, by when that pane was recorded.
 seat_holds() {
-  local k=$1 how=$2 mine=$3 rank=$4 p kh kr
+  local k=$1 how=$2 mine=$3 rank=$4 p kh
   session_ended "$k" && return 1
   [ "$(session_follow "$k")" = "$(reeve_session)" ] && return 1
   name_passed_on "$k" && return 1
@@ -1804,8 +1826,7 @@ seat_holds() {
     alive)
       kh=$(harness_recorded "$k")
       [ -n "$mine" ] && [ "$kh" = "$mine" ] && return 1
-      [ -z "$mine" ] && [ "$how" = pane ] && return 0
-      kr=$(harness_rank "$kh") ;;
+      [ -z "$mine" ] && [ "$how" = pane ] && return 0 ;;
     *)
       [ "$how" = pane ] && return 1
       if [ -z "$p" ]; then
@@ -1813,12 +1834,28 @@ seat_holds() {
       else
         pane_superseded "$k" "$p" && return 1
         pane_vacant "$p" "$(session_backend "$k")" && return 1
-      fi
-      kr=$(pane_rank "$k") ;;
+      fi ;;
   esac
-  # Held unless this session is strictly first. Nothing to rank it by, or a
-  # tie (two panes recorded in one second, no pid to part them): it holds,
-  # fail closed.
+  seat_ahead "$k" "$mine" "$rank"
+}
+
+# seat_ahead <sid> <this harness pid> <this rank>   0 when that record comes
+# before this session in the seat order: by its harness while that runs, else
+# by when its pane was recorded. Held unless this session is strictly first.
+# Nothing to rank it by, or a tie (two panes recorded in one second, no pid to
+# part them): it comes first, fail closed. Never when it runs on this very
+# harness (the session this one's /clear replaced). The order only: whether
+# the record still sits at all is its caller's rule (seat_holds,
+# group_held_elsewhere).
+seat_ahead() {
+  local k=$1 mine=$2 rank=$3 kh kr
+  if [ "$(harness_state "$k")" = alive ]; then
+    kh=$(harness_recorded "$k")
+    [ -n "$mine" ] && [ "$kh" = "$mine" ] && return 1
+    kr=$(harness_rank "$kh")
+  else
+    kr=$(pane_rank "$k")
+  fi
   [ -z "$kr" ] || ! [ "$rank" \< "$kr" ]
 }
 
@@ -2006,14 +2043,19 @@ group_known() { # group_known <sid> <backend>   the stored id, or nothing
 # held by nobody, so a reeve sitting in it now may label it. Nor is one held
 # against this reeve only by its holder's unanswered read (`workspace.unread`)
 # when this reeve's own recorded seat (`workspace`) is that very workspace: a
-# good read seated it there, as seat_rival judges it.
+# good read seated it there, as seat_rival judges it. Nor, there, by a holder
+# this reeve outranks in the seat order (seat_ahead, seat_rank): a reeve moved
+# back into a workspace another labelled since holds it ahead of that one, as
+# seat_rival says, so its hands go there and it relabels it. The outranked one
+# then finds it held: refused by seat_rival for a brief or dispatch, and its
+# reeve-name labels nothing and makes nothing.
 #
 # Given <name>, a record under that same name is this reeve's own past, by the
 # name rule: no two live reeves share one. It holds nothing against this one
 # once holder_live says it is gone, so a reeve relaunched in another pane can
 # go back to the workspace its hands are in.
 group_held_elsewhere() {
-  local me=$1 b=$2 n=${3:-} pane ws d k p g seated
+  local me=$1 b=$2 n=${3:-} pane ws d k p g seated mine='' rank=''
   pane=$(reeve_pane)
   ws=$(head -n 1 "$(session_dir "$me")/workspace" 2>/dev/null | tr -d '[:space:]')
   for d in "$REEVE_HOME_D"/state/sessions/*; do
@@ -2029,8 +2071,14 @@ group_held_elsewhere() {
       [ "$(session_state "$k")" = alive ] || continue
     fi
     g=$(head -n 1 "$d/group.$b" 2>/dev/null)
-    seated=''; pane_eq "$g" "$ws" && seated=seated
-    [ -n "$g" ] && group_seats "$k" "$b" "$seated" && printf '%s\n' "$g"
+    [ -n "$g" ] || continue
+    seated=''
+    if pane_eq "$g" "$ws"; then
+      seated=seated
+      [ -n "$rank" ] || { mine=$(harness_pid); rank=$(seat_rank "$me" "$mine"); }
+      seat_ahead "$k" "$mine" "$rank" || continue
+    fi
+    group_seats "$k" "$b" "$seated" && printf '%s\n' "$g"
   done
   return 0
 }

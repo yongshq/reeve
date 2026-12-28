@@ -131,7 +131,12 @@ and no named record sharing its live harness, and only while the harness of the 
 went unanswered still runs (`workspace_unread` in `bin/reeve-lib.sh`): a named reeve, its `/clear`
 or its resume is never refused by another reeve's `workspace.unread`, nor kept from labelling the
 workspace its own seat records as its group, and a crashed reeve's leaves its old workspace free to
-label. That command's own seat check goes by the recorded one, as its
+label. The cost of that: the side file cannot tell a workspace the pane left from one it came back
+to. So a reeve whose pane moved back into a workspace another named reeve sits in now, with its read
+failing there, is not seen by that other reeve until its own next good read: for that one window
+both act there side by side, briefing and dispatching, and the workspace keeps the other's label.
+The next good read ends it, the seat order deciding which of the two keeps the workspace. That
+command's own seat check goes by the recorded one, as its
 last good read did: this session's record for the pane, else, after a `/clear`, the record of the
 session it replaced on that same pane and harness, so its own unread refuses a `/clear` or a resume
 only where a good read would too, as long as the pane moved no more than once since its last good

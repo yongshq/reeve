@@ -344,7 +344,7 @@ has "10 the holder's pane is asked of its own server"        "$(calls)" "pane ge
 # workspace: its dispatch makes one of its own.
 printf 'Bran\n' > "$SESS/r2/name"
 : > "$LOG"
-out=$(env HERDR_SOCKET_PATH="$STUB_SOCK" HERDR_WORKSPACE_ID=w61 REEVE_SESSION=r2 \
+out=$(env HERDR_SOCKET_PATH="$STUB_SOCK" HERDR_WORKSPACE_ID=w61 REEVE_SESSION=r2 REEVE_HARNESS_PID= \
         bash -c '. "$1/bin/reeve-lib.sh"; reeve_group "$1/bin" herdr "$2"' _ "$ROOT" "$(cat "$SESS/r2/name")" 2>"$SCRATCH/err")
 has "10 its dispatch makes one, under its own name"          "$(calls)" "workspace create --cwd $HOME --label $(cat "$SESS/r2/name") --no-focus"
 eq  "10 kept as its own"                                     "$(cat "$SESS/r2/group.herdr")" "wNEW$S"

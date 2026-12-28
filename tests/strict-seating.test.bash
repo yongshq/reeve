@@ -1066,7 +1066,12 @@ live_as b2 "$HB" w9:p2 w9 "$ADOPT" --mine >/dev/null 2>&1; rc=$?
 eq "14 RU: and adopts its errand" "0:b2" "$rc:$(owner t14ru)"
 out=$(live_as f "$HF" w9:p3 w9 "$N" 2>&1); rc=$?
 eq "14 RU: a nameless newcomer in w9 is still refused" "1" "$rc"
-has "14 RU: by Aldric's side file" "$out" "reeve Aldric (session a) already holds this workspace"
+# Aldric's side file and Bran's seat both hold w9: the refusal names Bran,
+# whose recorded seat is w9, never Aldric, which sits in wA, whatever the
+# glob order (a before b2).
+has "14 RU: naming the reeve seated there, not the side file's" "$out" "reeve Bran (session b2) already holds this workspace"
+out=$(live_as f "$HF" w9:p3 w9 bash -c '. "$1"; seat_rival' _ "$LIB" 2>/dev/null)
+eq "14 RU: seat_rival prefers the recorded seat over the side file" "b2 Bran workspace" "$out"
 live_as a "$HA" w9:p1 w9 "$ROOT/bin/reeve-status" >/dev/null 2>&1
 out=$(live_as f "$HF" w9:p3 w9 bash -c '. "$1"; seat_rival' _ "$LIB" 2>/dev/null)
 eq "14 RU: Aldric's next good read lets go: Bran's seat is what holds w9" "b2 Bran workspace" "$out"
@@ -1103,6 +1108,50 @@ live_as a "$HA" wH:p1 wH "$ROOT/bin/reeve-status" >/dev/null 2>&1
 eq "14 EU: unread, a side file" "yes" "$([ -e "$(SESS a)/workspace.unread" ] && echo yes || echo no)"
 hook_in a startup SessionEnd prompt_input_exit | live_as a "$HA" wH:p1 wH "$ROOT/bin/reeve-session-end" >/dev/null 2>&1
 eq "14 EU: reeve-session-end takes it away" "no" "$([ -e "$(SESS a)/workspace.unread" ] && echo yes || echo no)"
+
+# Moved back, every read good: Aldric (older) named in wE, moved to wF; Bran
+# (newer) sits down in wE and labels it; Aldric's pane moves back into wE.
+# Aldric holds the seat by the seat order, so wE is its group again: its hands
+# go there and its reeve-name relabels it. Bran, outranked, finds wE held: no
+# brief, no dispatch, and its reeve-name labels nothing and makes nothing.
+fresh moved-back-labelled
+harness; HA=$H
+harness; HB=$H
+printf 'wE:p1 wE\nwE:p2 wE\n' > "$PANES14"; : > "$LABELS14"; : > "$FAIL14"
+eq "14 MX: Aldric is named in wE" "Aldric" "$(live_as a "$HA" wE:p1 wE "$N" 2>/dev/null)"
+printf 'wE:p1 wF\nwE:p2 wE\n' > "$PANES14"
+live_as a "$HA" wE:p1 wE "$ROOT/bin/reeve-status" >/dev/null 2>&1
+eq "14 MX: moved to wF, read" "wF@$SOCK" "$(cat "$(SESS a)/workspace" 2>/dev/null)"
+out=$(live_as b "$HB" wE:p2 wE "$N" 2>/dev/null); rc=$?
+eq "14 MX: Bran sits down in wE" "0:Bran" "$rc:$out"
+eq "14 MX: and labels it" "wE@$SOCK:Bran" \
+  "$(cat "$(SESS b)/group.hall" 2>/dev/null):$(awk '$1 == "wE" { print $2 }' "$LABELS14" | tail -n 1)"
+printf 'wE:p1 wE\nwE:p2 wE\n' > "$PANES14"
+live_as a "$HA" wE:p1 wE "$ROOT/bin/reeve-status" >/dev/null 2>&1
+eq "14 MX: Aldric moved back into wE, read" "wE@$SOCK:no" \
+  "$(cat "$(SESS a)/workspace" 2>/dev/null):$([ -e "$(SESS a)/workspace.unread" ] && echo yes || echo no)"
+live_as a "$HA" wE:p1 wE "$BRIEF" t14mx "$REPO" --office scout >/dev/null 2>&1; rc=$?
+eq "14 MX: Aldric, first in the seat order, briefs" "0" "$rc"
+out=$(live_as b "$HB" wE:p2 wE "$BRIEF" t14mb "$REPO" --office scout 2>&1); rc=$?
+eq "14 MX: Bran is refused" "1" "$rc"
+has "14 MX: naming Aldric" "$out" "reeve Aldric (session a) already holds this workspace"
+out=$(live_as a "$HA" wE:p1 wE bash -c '. "$1"; group_args a hall Aldric' _ "$LIB" 2>/dev/null)
+eq "14 MX: Aldric's group is wE, held by nobody against it" "wE@$SOCK" "$out"
+: > "$LOG14"
+out=$(live_as a "$HA" wE:p1 wE "$N" 2>&1); rc=$?
+eq "14 MX: Aldric's reeve-name" "0" "$rc"
+hasnt "14 MX: finds its workspace to label" "$out" "no workspace of this reeve's"
+eq "14 MX: and relabels wE Aldric" "wE@$SOCK:Aldric" \
+  "$(cat "$(SESS a)/group.hall" 2>/dev/null):$(awk '$1 == "wE" { print $2 }' "$LABELS14" | tail -n 1)"
+out=$(live_as b "$HB" wE:p2 wE bash -c '. "$1"; group_args b hall Bran' _ "$LIB" 2>/dev/null)
+eq "14 MX: Bran's group args: its known wE, held by Aldric" "wE@$SOCK wE@$SOCK" "$(printf '%s' "$out" | tr '\n' ' ')"
+out=$(live_as b "$HB" wE:p2 wE "$N" 2>&1)
+has "14 MX: Bran's reeve-name labels nothing" "$out" "no workspace of this reeve's to label Bran"
+eq "14 MX: wE keeps Aldric's label" "Aldric" "$(awk '$1 == "wE" { print $2 }' "$LABELS14" | tail -n 1)"
+hasnt "14 MX: and makes no workspace" "$(cat "$LOG14")" "workspace create"
+out=$(live_as b "$HB" wE:p2 wE "$DISPATCH" t14mx --dry-run 2>&1); rc=$?
+eq "14 MX: nor dispatches, a dry run included" "1" "$rc"
+has "14 MX: saying why" "$out" "reeve Aldric (session a) already holds this workspace"
 
 printf '\n--- 15. records with no heartbeat are read quietly ---\n'
 # A `seen` never written reads as none, as ever, with no message of the
