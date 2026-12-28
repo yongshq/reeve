@@ -1607,7 +1607,7 @@ harness_sharers() {
     [ "$k" = "$me" ] && continue
     [ "$(harness_recorded "$k")" = "$pid" ] || continue
     [ "$(harness_state "$k")" = alive ] || continue
-    sn=$(tr -dc '0-9' < "$d/seen" 2>/dev/null); g=$(name_granted "$k")
+    sn=$(marker_read "$d/seen" | tr -dc '0-9'); g=$(name_granted "$k")
     printf '%012d %012d %s\n' "${g:-0}" "${sn:-0}" "$k"
   done <<HARNESS_SHARERS_EOF | sort -r
 $(grep -l . "$REEVE_HOME_D"/state/sessions/*/name 2>/dev/null)

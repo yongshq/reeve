@@ -39,6 +39,7 @@
 #  10. a harness stamp reads alike whatever the reader's zone and locale
 #  11. a harness another runs directly, no shell between, is its own
 #  12. a session refused a seat briefs and dispatches nothing
+#  13. a record sharing a live harness, with no heartbeat, is read quietly
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 N="$ROOT/bin/reeve-name"
 ADOPT="$ROOT/bin/reeve-adopt"
@@ -778,6 +779,20 @@ eq "12 nor for real" "1" "$rc"
 eq "12 the errand has no hand" "" "$(sed -n 's/^target=//p' "$REEVE_HOME/state/t12.meta" 2>/dev/null)"
 out=$(REEVE_SESSION=t REEVE_HARNESS_PID="$HF" "$BRIEF" t12b "$REPO" --office scout 2>&1); rc=$?
 eq "12 a session with no seat, in a plain terminal, briefs as ever" "0" "$rc"
+
+printf '\n--- 13. a harness sharer with no heartbeat says nothing on stderr ---\n'
+# A named record whose live harness this one shares, its `seen` never written:
+# read as seen 0, as ever, and the missing file is no message of the shell's.
+# `< seen 2>/dev/null` said one: the input redirection fails before the one
+# meant to hide it is in effect.
+fresh sharer
+harness; HS2=$H
+mkdir -p "$(SESS s1)"
+printf 'Aldric\n' > "$(SESS s1)/name"
+bash -c '. "$1"; harness_stamp "$2"' _ "$LIB" "$HS2" > "$(SESS s1)/harness-pid"
+out=$(bash -c '. "$1"; harness_sharers "$2" me' _ "$LIB" "$HS2" 2>"$SCRATCH/err13")
+eq "13 the sharer is listed, seen 0" "$(printf '%012d %012d s1' 0 0)" "$out"
+eq "13 nothing on stderr" "" "$(cat "$SCRATCH/err13")"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

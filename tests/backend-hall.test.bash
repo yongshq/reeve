@@ -71,6 +71,8 @@ chmod +x "$FAKE/herdr"
 # STUB_PANE_TABS_FILE a file of `<pane> <tab>` lines, the tab each pane sits in
 # now: pane get answers for a pane named there with that tab_id, so a test
 # moves a pane to another tab, as `hall pane move` does, by rewriting its line.
+# A third field, `<pane> <tab> <workspace>`, is the workspace_id it reports too,
+# as hall does; a line without one is a hall that does not say.
 cat > "$FAKE/hall" <<'HALL'
 #!/usr/bin/env bash
 printf '%s |sock=%s|ses=%s|cli=%s\n' "$*" "${HALL_SOCKET_PATH-}" "${HALL_SESSION-}" "${HALL_CLIENT_SOCKET_PATH-}" >> "$STUB_LOG"
@@ -136,7 +138,9 @@ case "$1 $2" in
   'pane get')
     if [ -n "${STUB_PANE_TABS_FILE:-}" ] && [ -f "$STUB_PANE_TABS_FILE" ]; then
       t=$(awk -v p="$3" '$1 == p { print $2; exit }' "$STUB_PANE_TABS_FILE")
-      [ -n "$t" ] && { printf '{"result":{"pane":{"pane_id":"%s","tab_id":"%s","cwd":"%s"}}}\n' "$3" "$t" "${STUB_CWD:-}"; exit 0; }
+      w=$(awk -v p="$3" '$1 == p { print $3; exit }' "$STUB_PANE_TABS_FILE")
+      [ -n "$w" ] && w=$(printf ',"workspace_id":"%s"' "$w")
+      [ -n "$t" ] && { printf '{"result":{"pane":{"pane_id":"%s","tab_id":"%s"%s,"cwd":"%s"}}}\n' "$3" "$t" "$w" "${STUB_CWD:-}"; exit 0; }
     fi
     for p in ${STUB_PANES:-}; do [ "$p" = "$3" ] && { printf '{"result":{"pane":{"pane_id":"%s","cwd":"%s"}}}\n' "$3" "${STUB_CWD:-}"; exit 0; }; done
     [ -n "${STUB_PANE_ERR:-}" ] && { printf '{"error":{"code":"server_error"}}\n' >&2; exit 1; }
@@ -673,6 +677,61 @@ printf 'w4:t1 w4:t2 w4:t6' > "$TF"
 OUT=$(d14 six); RC=$?
 eq  "14 a moved reeve pane: the dispatch moves its live tab" "$RC:$(grep '^tab move ' "$LOG" | cut -d'|' -f1):$(cat "$TF")" "0:tab move w4:t6 0 :w4:t6 w4:t1 w4:t2 w4:t9"
 unset STUB_TABS_FILE STUB_PANE_TABS_FILE
+
+echo "--- 15. the reeve's own workspace is the one its pane sits in now ---"
+# HALL_WORKSPACE_ID names the workspace the reeve's pane started in. A pane
+# moved since (`hall pane move --new-workspace`, or into another workspace's
+# tab) leaves it naming the old one, which may hold the liege's own panes: its
+# own workspace is read live from its pane, as its tab is, and the old one is
+# never relabelled. Unread, HALL_WORKSPACE_ID stands, as it did.
+PT="$SCRATCH/pane-tabs15"; export STUB_PANE_TABS_FILE="$PT"
+TF="$SCRATCH/tabs15"
+renames() { grep '^workspace rename ' "$LOG" | cut -d'|' -f1; }
+printf 'w61:p1 w7:t2 w7\n' > "$PT"
+out=$(HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_PANE_ID=w61:p1 STUB_WS='w61 w7' h ensure_group Aldric); rc=$?
+eq  "15 a moved pane: the workspace it sits in now"         "$rc:$out" "0:w7$S"
+eq  "15 that one is labelled, never the old"                "$(renames)" "workspace rename w7 Aldric "
+eq  "15 asked once, of its own pane"                        "$(grep -c '^pane get w61:p1 ' "$LOG"):$(grep -c '^pane get' "$LOG")" "1:1"
+printf 'w7:t5 w7:t2' > "$TF"
+out=$(REEVE_GROUP_NO_CREATE=1 HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_PANE_ID=w61:p1 STUB_WS='w61 w7' \
+        STUB_TABS_FILE="$TF" h ensure_group Aldric); rc=$?
+eq  "15 reeve-name's relabel: the new workspace, tab first" "$rc:$out:$(renames):$(cat "$TF")" "0:w7$S:workspace rename w7 Aldric :w7:t2 w7:t5"
+eq  "15 one pane get for both the workspace and the tab"    "$(grep -c '^pane get' "$LOG")" 1
+nas "15 no tab of the old workspace listed"                 "$(calls)" "tab list --workspace w61"
+out=$(REEVE_GROUP_NO_CREATE=1 HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_PANE_ID=w61:p1 STUB_WS='w61' \
+        h ensure_group Aldric 2>/dev/null); rc=$?
+eq  "15 the new workspace gone: the old is still not taken" "$rc:$out:$(renames)" "1::"
+out=$(STUB_LABEL=Bran HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_PANE_ID=w61:p1 STUB_WS='w61 w7' \
+        h ensure_group Bran "" "w7$S" 2>"$SCRATCH/err"); rc=$?
+eq  "15 the new one held by another reeve: a workspace of its own" "$rc:$out" "0:wNEW$S"
+nas "15 and the old one untouched"                          "$(calls)" "workspace rename w61"
+has "15 saying whose it is"                                 "$(cat "$SCRATCH/err")" "workspace w7 belongs to another live reeve"
+# Unread: the variable stands, as it always did.
+printf 'w61:p1 w61:t2\n' > "$PT"
+out=$(HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_PANE_ID=w61:p1 STUB_WS='w61 w7' h ensure_group Aldric)
+eq  "15 a hall whose pane get names no workspace: the variable" "$out:$(renames)" "w61$S:workspace rename w61 Aldric "
+: > "$PT"
+out=$(HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_PANE_ID=w61:p1 STUB_WS='w61 w7' h ensure_group Aldric 2>"$SCRATCH/err")
+eq  "15 a pane that cannot be read: the variable, no note"  "$out:$(renames):$(grep -c . "$SCRATCH/err")" "w61$S:workspace rename w61 Aldric :0"
+out=$(HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 STUB_WS='w61 w7' h ensure_group Aldric)
+eq  "15 no HALL_PANE_ID: the variable, nothing asked"       "$out:$(grep -c '^pane get' "$LOG")" "w61$S:0"
+printf 'w61:p1 w7:t2 w7\n' > "$PT"
+out=$(REEVE_GROUP_NO_CREATE=1 HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w61:p1 STUB_WS='w61 w7' h ensure_group Aldric 2>/dev/null); rc=$?
+eq  "15 no HALL_WORKSPACE_ID: no own workspace, as before"  "$rc:$out:$(renames):$(grep -c '^pane get' "$LOG")" "1:::0"
+out=$(REEVE_HAND=x HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_PANE_ID=w61:p1 STUB_WS='w61 w7' h ensure_group Bran)
+eq  "15 never from a hand"                                  "$out:$(grep -c '^pane get' "$LOG"):$(renames)" "wNEW$S:0:"
+out=$(REEVE_HALL_SOCKET=$STUB_SOCK HALL_SOCKET_PATH=/elsewhere.sock HALL_WORKSPACE_ID=w61 HALL_PANE_ID=w61:p1 STUB_WS='w61 w7' \
+        h ensure_group Aldric 2>/dev/null)
+eq  "15 never a pane off the server it talks to"            "$out:$(grep -c '^pane get' "$LOG"):$(renames)" "wNEW$S:0:"
+# reeve-name, end to end: the moved reeve keeps the workspace it sits in now.
+: > "$LOG"
+env HALL_ENV=1 HALL_SOCKET_PATH="$STUB_SOCK" HALL_PANE_ID=w61:p1 HALL_TAB_ID=w61:t2 HALL_WORKSPACE_ID=w61 \
+  HALL_SESSION=dev REEVE_BACKEND=hall REEVE_SESSION=r15 STUB_WS='w61 w7' "$ROOT/bin/reeve-name" >/dev/null 2>"$SCRATCH/err"
+eq  "15 reeve-name keeps the group its pane sits in now"    "$(cat "$SESS/r15/group.hall" 2>/dev/null)" "w7$S"
+has "15 and labels that workspace"                          "$(calls)" "workspace rename w7 "
+nas "15 never the old one"                                  "$(calls)" "workspace rename w61"
+has "15 and its own live tab"                               "$(calls)" "tab rename w7:t2 "
+unset STUB_PANE_TABS_FILE
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]

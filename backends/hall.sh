@@ -285,7 +285,7 @@ reeve_backend_hall_ensure_group() {
   # REEVE_GROUP_NO_CREATE=1 (reeve-name's label) relabels the own or known
   # workspace and never makes one: rc 1 instead. The create is said on stderr,
   # with its server, so a stray one is seen.
-  local label=$1 known=${2:-} ws out sock cur
+  local label=$1 known=${2:-} ws out sock cur doc='' asked=''
   shift; [ $# -gt 0 ] && shift
   sock=$(_h_sock)
   [ -n "$sock" ] || [ -n "${REEVE_GROUP_NO_CREATE:-}" ] \
@@ -295,18 +295,27 @@ reeve_backend_hall_ensure_group() {
     printf '%s\n' "$out"; return 0
   fi
   ws=${HALL_WORKSPACE_ID:-}
-  if [ -n "$ws" ] && [ -z "${REEVE_HAND:-}" ] && [ -n "$sock" ] && [ "$sock" = "${HALL_SOCKET_PATH:-}" ] \
-     && _h workspace get "$ws" >/dev/null; then
-    if _h_held "$ws" "$sock" "$@"; then
-      echo "hall: workspace $ws belongs to another live reeve, so $label gets a workspace of its own" >&2
-    else
-      _h workspace rename "$ws" "$label" >/dev/null || :
-      [ -z "${REEVE_GROUP_NO_CREATE:-}" ] || _h_reeve_first "$ws"
-      printf '%s@%s\n' "$ws" "$sock"; return 0
+  if [ -n "$ws" ] && [ -z "${REEVE_HAND:-}" ] && [ -n "$sock" ] && [ "$sock" = "${HALL_SOCKET_PATH:-}" ]; then
+    # The workspace the reeve's pane sits in now: $HALL_WORKSPACE_ID names the
+    # one it started in, and a pane moved since leaves that naming the old one,
+    # which then must not be relabelled. Unread, it stands, as it always did.
+    # The document is kept for _h_reeve_first, so the command asks once.
+    if [ -n "${HALL_PANE_ID:-}" ]; then
+      asked=1; doc=$(_h_own_pane) || doc=''
+      cur=$(_h_own_ws "$doc") && ws=$cur
+    fi
+    if _h workspace get "$ws" >/dev/null; then
+      if _h_held "$ws" "$sock" "$@"; then
+        echo "hall: workspace $ws belongs to another live reeve, so $label gets a workspace of its own" >&2
+      else
+        _h workspace rename "$ws" "$label" >/dev/null || :
+        [ -z "${REEVE_GROUP_NO_CREATE:-}" ] || _h_reeve_first "$ws" ${asked:+"$doc"}
+        printf '%s@%s\n' "$ws" "$sock"; return 0
+      fi
     fi
   fi
   if out=$(_h_known_group "$label" "$known" "$sock" "$@"); then
-    [ -z "${REEVE_GROUP_NO_CREATE:-}" ] || _h_reeve_first "$(_h_gid "$out")"
+    [ -z "${REEVE_GROUP_NO_CREATE:-}" ] || _h_reeve_first "$(_h_gid "$out")" ${asked:+"$doc"}
     printf '%s\n' "$out"; return 0
   fi
   [ -z "${REEVE_GROUP_NO_CREATE:-}" ] \
@@ -338,21 +347,44 @@ _h_known_group() {
   return 1
 }
 
-# _h_own_tab   print the tab this reeve's own pane, $HALL_PANE_ID, sits in now,
-# as its server reports it; rc 1, printing nothing, when the pane id is unset or
-# the server cannot say. Asked live, never $HALL_TAB_ID: that is the tab hall
-# spawned the pane in, and a pane moved to another tab (`hall pane move`)
-# leaves it naming the old one, which may still hold the liege's own panes.
-_h_own_tab() {
-  local pane=${HALL_PANE_ID:-} tab
+# _h_own_pane   print hall's `pane get` document for this reeve's own pane,
+# $HALL_PANE_ID; rc 1, printing nothing, when the pane id is unset or the server
+# cannot say. hall's own error document is dropped: the callers say what it cost.
+_h_own_pane() {
+  local pane=${HALL_PANE_ID:-} doc
   [ -n "$pane" ] || return 1
-  # hall's own error document is dropped: the callers say what it cost.
-  tab=$(_h pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // empty' 2>/dev/null)
+  doc=$(_h pane get "$pane" 2>/dev/null) && [ -n "$doc" ] || return 1
+  printf '%s\n' "$doc"
+}
+
+# _h_own_tab [<doc>]   print the tab this reeve's own pane sits in now, as its
+# server reports it; rc 1, printing nothing, when it cannot be read. Asked live,
+# never $HALL_TAB_ID: that is the tab hall spawned the pane in, and a pane moved
+# to another tab (`hall pane move`) leaves it naming the old one, which may
+# still hold the liege's own panes. <doc>, when given, is the _h_own_pane
+# document this command already asked for, empty when that ask failed, so one
+# command asks once.
+_h_own_tab() {
+  local doc tab
+  if [ $# -gt 0 ]; then doc=$1; else doc=$(_h_own_pane) || return 1; fi
+  tab=$(printf '%s' "$doc" | jq -r '.result.pane.tab_id // empty' 2>/dev/null)
   [ -n "$tab" ] || return 1
   printf '%s\n' "$tab"
 }
 
-# _h_reeve_first <ws>   put this reeve's own tab first in <ws>, its group, when
+# _h_own_ws [<doc>]   the workspace this reeve's own pane sits in now, read live
+# the same way, never $HALL_WORKSPACE_ID alone: that is the workspace the pane
+# started in, and a pane moved to another workspace leaves it naming the old
+# one. rc 1, printing nothing, when it cannot be read.
+_h_own_ws() {
+  local doc ws
+  if [ $# -gt 0 ]; then doc=$1; else doc=$(_h_own_pane) || return 1; fi
+  ws=$(printf '%s' "$doc" | jq -r '.result.pane.workspace_id // empty' 2>/dev/null)
+  [ -n "$ws" ] || return 1
+  printf '%s\n' "$ws"
+}
+
+# _h_reeve_first <ws> [<doc>]   put this reeve's own tab first in <ws>, its group, when
 # it is not: hall appends every new tab, so a reeve relaunched in a new tab, or
 # started in a later one, or a tab dragged, leaves hands ahead of it. Its own tab
 # only, the one _h_own_tab reads live, and only when it sits in <ws> on the
@@ -362,16 +394,17 @@ _h_own_tab() {
 # config/reeve-tab-first set to `off`, `0`, `no` or `false`, in any case,
 # leaves the order alone. Asked once per command: by ensure_group only for
 # reeve-name (REEVE_GROUP_NO_CREATE), and by create_endpoint once a hand's tab
-# is open, so a dispatch says a failure once.
+# is open, so a dispatch says a failure once. <doc> as _h_own_tab takes it.
 _h_reeve_first() {
   local ws=$1 tab sock doc at
+  shift
   [ -n "$ws" ] && [ -n "${HALL_PANE_ID:-}" ] && [ -z "${REEVE_HAND:-}" ] || return 0
   if command -v config_get >/dev/null 2>&1; then
     case $(config_get reeve-tab-first on | tr '[:upper:]' '[:lower:]') in off|0|no|false) return 0 ;; esac
   fi
   sock=$(_h_sock)
   [ -n "$sock" ] && [ "$sock" = "${HALL_SOCKET_PATH:-}" ] || return 0
-  tab=$(_h_own_tab) || return 0
+  tab=$(_h_own_tab "$@") || return 0
   doc=$(_h tab list --workspace "$ws") \
     || { echo "hall: could not list the tabs of workspace $ws, so this reeve's tab was not put first" >&2; return 0; }
   at=$(printf '%s' "$doc" | jq -r --arg t "$tab" '[.result.tabs[]?.tab_id] | index($t) // empty' 2>/dev/null)

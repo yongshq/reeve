@@ -110,7 +110,12 @@ herdr makes it.
 One reeve per group. The workspace a reeve runs in is its group only when no other reeve holds it,
 when the id really is on the server the backend talks to, and never from inside a hand: dispatch
 launches every hand with `REEVE_HAND=<id>` and with `HERDR_WORKSPACE_ID` unset, and `HALL_WORKSPACE_ID`
-too for a hand going out on hall or from inside it, since the workspace a hand sits in is its reeve's. Otherwise the reeve gets one of its own. A reeve holds its group for
+too for a hand going out on hall or from inside it, since the workspace a hand sits in is its reeve's. Otherwise the reeve gets one of its own.
+On hall the workspace it runs in is the one its pane, `$HALL_PANE_ID`, sits in now, read live with
+the same `hall pane get` that names its tab, one per call: `$HALL_WORKSPACE_ID` names the workspace
+the pane started in, and a pane moved since leaves it naming the old one, which is never relabelled.
+A pane whose workspace cannot be read falls back to `$HALL_WORKSPACE_ID`, as before; with that unset
+there is no own workspace, as before. A reeve holds its group for
 as long as its recorded pane is open, whatever its heartbeat says; only `pane_gone` on that pane's
 own server frees it, and a pane that cannot be checked keeps it held. A reeve with no pane, in a
 plain terminal, holds it while its heartbeat is fresh. herdr group ids carry their server's socket
