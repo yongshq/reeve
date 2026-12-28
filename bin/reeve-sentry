@@ -1001,7 +1001,9 @@ while :; do
     # Keep this session's own heartbeat fresh. Sourcing reeve-lib.sh stamped it
     # once, but a watch runs for minutes without calling another tool, and a
     # session that goes stale while it is still watching is one whose errands a
-    # caretaker would judge orphaned and reap.
+    # caretaker would judge orphaned and reap. Its workspace is read afresh each
+    # poll: a pane moved during a long watch is recorded where it sits now.
+    _REEVE_WS_KEY=''
     session_touch
     # A report a caretaker took over while this reeve had nothing watching. It
     # is delivered before anything else and before the nothing-in-flight exit,

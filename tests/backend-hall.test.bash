@@ -731,6 +731,20 @@ eq  "15 reeve-name keeps the group its pane sits in now"    "$(cat "$SESS/r15/gr
 has "15 and labels that workspace"                          "$(calls)" "workspace rename w7 "
 nas "15 never the old one"                                  "$(calls)" "workspace rename w61"
 has "15 and its own live tab"                               "$(calls)" "tab rename w7:t2 "
+# own_workspace, the seat strict seating records: the same live read.
+out=$(HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_PANE_ID=w61:p1 h own_workspace); rc=$?
+eq  "15 own_workspace: the one its pane sits in now"        "$rc:$out:$(grep -c '^pane get w61:p1 ' "$LOG")" "0:w7:1"
+has "15 own_workspace: asked on its own socket"             "$(calls)" "pane get w61:p1 |sock=$STUB_SOCK|"
+printf 'w61:p1 w61:t2\n' > "$PT"
+out=$(HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w61:p1 h own_workspace); rc=$?
+eq  "15 own_workspace: a hall that does not say, rc 1"      "$rc:$out" "1:"
+printf 'w61:p1 w7:t2 w7\n' > "$PT"
+out=$(REEVE_HAND=x HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w61:p1 h own_workspace); rc=$?
+eq  "15 own_workspace: never from a hand"                   "$rc:$out:$(grep -c . "$LOG")" "1::0"
+out=$(REEVE_HALL_SOCKET=$STUB_SOCK HALL_SOCKET_PATH=/elsewhere.sock HALL_PANE_ID=w61:p1 h own_workspace); rc=$?
+eq  "15 own_workspace: never off its pane's server"         "$rc:$out:$(grep -c . "$LOG")" "1::0"
+out=$(HALL_PANE_ID=w61:p1 h own_workspace); rc=$?
+eq  "15 own_workspace: no socket, nothing asked"            "$rc:$out:$(grep -c . "$LOG")" "1::0"
 unset STUB_PANE_TABS_FILE
 
 echo "passed=$PASS failed=$FAIL"

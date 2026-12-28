@@ -40,6 +40,10 @@
 #  11. a harness another runs directly, no shell between, is its own
 #  12. a session refused a seat briefs and dispatches nothing
 #  13. a record sharing a live harness, with no heartbeat, is read quietly
+#  14. a hall reeve whose pane moved holds the workspace it sits in now, read
+#      live once per command, and lets go of the one it left
+#  15. records with no heartbeat are read quietly by successor_of,
+#      session_ended and pane_superseded
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 N="$ROOT/bin/reeve-name"
 ADOPT="$ROOT/bin/reeve-adopt"
@@ -793,6 +797,98 @@ bash -c '. "$1"; harness_stamp "$2"' _ "$LIB" "$HS2" > "$(SESS s1)/harness-pid"
 out=$(bash -c '. "$1"; harness_sharers "$2" me' _ "$LIB" "$HS2" 2>"$SCRATCH/err13")
 eq "13 the sharer is listed, seen 0" "$(printf '%012d %012d s1' 0 0)" "$out"
 eq "13 nothing on stderr" "" "$(cat "$SCRATCH/err13")"
+
+printf '\n--- 14. a hall reeve whose pane moved holds the workspace it sits in now ---\n'
+# HALL_WORKSPACE_ID names the workspace a hall pane started in. A pane moved
+# since (`hall pane move --workspace w2`) leaves it naming the old one, so a
+# seat recorded from it kept w1 held, and refused a new reeve in the workspace
+# Aldric had left. The seat is read live from the pane, as the reeve's group
+# is (backends/hall.sh ensure_group); unread, the variable stands.
+# A stateful hall: `pane get` answers from $PANES14, `<pane> <workspace>` per
+# line, only on $SOCK; every call logged. Anything else refused.
+LIVE="$SCRATCH/fakebin-live"; mkdir -p "$LIVE"
+PANES14="$SCRATCH/panes14"; LOG14="$SCRATCH/log14"
+cat > "$LIVE/hall" <<'HALL'
+#!/usr/bin/env bash
+printf '%s |sock=%s\n' "$*" "${HALL_SOCKET_PATH-}" >> "$LOG14"
+[ "${HALL_SOCKET_PATH-}" = "$SOCK14" ] || exit 1
+case "$1 ${2:-}" in
+  'pane get')
+    w=$(awk -v p="$3" '$1 == p { print $2; exit }' "$PANES14" 2>/dev/null)
+    [ -n "$w" ] || { printf '{"error":{"code":"pane_not_found"}}\n' >&2; exit 1; }
+    printf '{"result":{"pane":{"pane_id":"%s","tab_id":"%s:t1","workspace_id":"%s"}}}\n' "$3" "$w" "$w" ;;
+  *) exit 1 ;;
+esac
+HALL
+chmod +x "$LIVE/hall"
+export PANES14 LOG14 SOCK14="$SOCK"
+live_as() { REEVE_HALL_BIN="$LIVE/hall" hall_as "$@"; }
+pane_gets() { grep -c '^pane get ' "$LOG14" 2>/dev/null; }
+fresh moved
+harness; HA=$H
+harness; HF=$H
+harness; HG=$H
+printf 'w1:p2 w1\nw1:p1 w1\nw2:p5 w2\n' > "$PANES14"
+eq "14 the reeve is named in its hall pane" "Aldric" "$(live_as a "$HA" w1:p2 w1 "$N" 2>/dev/null)"
+eq "14 its seat, the workspace its pane sits in" "w1@$SOCK" "$(cat "$(SESS a)/workspace" 2>/dev/null)"
+# The pane moves to w2. hall keeps the pane id; HALL_WORKSPACE_ID still says w1.
+printf 'w1:p2 w2\nw1:p1 w1\nw2:p5 w2\n' > "$PANES14"
+live_as a "$HA" w1:p2 w1 "$ADOPT" --mine >/dev/null 2>&1
+eq "14 its next command records the workspace it moved to" "w2@$SOCK" "$(cat "$(SESS a)/workspace" 2>/dev/null)"
+out=$(live_as f "$HF" w1:p1 w1 "$N" 2>/dev/null); rc=$?
+eq "14 a new reeve in the workspace it left is named" "0:Bran" "$rc:$out"
+out=$(live_as g "$HG" w2:p5 w2 "$N" 2>&1); rc=$?
+eq "14 one in the workspace it moved to is refused" "1" "$rc"
+has "14 naming the reeve that sits there now" "$out" "reeve Aldric (session a) already holds this workspace"
+# One hall call per command: the seat asked again in a subshell, and the
+# record, read once.
+: > "$LOG14"
+out=$(live_as a "$HA" w1:p2 w1 bash -c '. "$1"; reeve_workspace_load; x=$(seat_rival); pane_store a; reeve_workspace' _ "$LIB")
+eq "14 read once in a command" "w2@$SOCK:1" "$out:$(pane_gets)"
+has "14 of its own pane, on its own server" "$(cat "$LOG14")" "pane get w1:p2 |sock=$SOCK"
+# A long watch reads it afresh each poll: the sentry clears the key.
+: > "$LOG14"
+out=$(live_as a "$HA" w1:p2 w1 bash -c '. "$1"; reeve_workspace_load; printf "%s " "$(reeve_workspace)";
+  printf "w1:p2 w1\n" > "$PANES14"; reeve_workspace_load; printf "%s " "$(reeve_workspace)";
+  _REEVE_WS_KEY=; reeve_workspace' _ "$LIB")
+eq "14 cached in a command, afresh once cleared" "w2@$SOCK w2@$SOCK w1@$SOCK:2" "$out:$(pane_gets)"
+# Unread: the variable, as before. Unset: none, and hall is not asked.
+: > "$PANES14"; : > "$LOG14"
+out=$(live_as a "$HA" w1:p2 w1 bash -c '. "$1"; reeve_workspace' _ "$LIB" 2>"$SCRATCH/err14")
+eq "14 a pane hall cannot read: the variable, quietly" "w1@$SOCK:1:" "$out:$(pane_gets):$(cat "$SCRATCH/err14")"
+: > "$LOG14"
+out=$(REEVE_HALL_BIN="$LIVE/hall" env REEVE_HARNESS_PID="$HA" HALL_ENV=1 HALL_PANE_ID=w1:p2 HALL_SOCKET_PATH="$SOCK" \
+  bash -c '. "$1"; reeve_workspace' _ "$LIB")
+eq "14 no HALL_WORKSPACE_ID: no workspace, nothing asked" ":0" "$out:$(pane_gets)"
+printf 'w1:p2 w2\n' > "$PANES14"; : > "$LOG14"
+out=$(REEVE_HAND=x live_as a "$HA" w1:p2 w1 bash -c '. "$1"; reeve_workspace' _ "$LIB")
+eq "14 never asked from a hand" "w1@$SOCK:0" "$out:$(pane_gets)"
+out=$(REEVE_HALL_SOCKET=/elsewhere.sock live_as a "$HA" w1:p2 w1 bash -c '. "$1"; reeve_workspace' _ "$LIB")
+eq "14 never of a server other than its pane's" "w1@$SOCK:0" "$out:$(pane_gets)"
+: > "$LOG14"
+out=$(REEVE_HOME="$SCRATCH/home-none" live_as a "$HA" w1:p2 w1 bash -c '. "$1"; seat_rival' _ "$LIB" 2>/dev/null)
+eq "14 no sessions recorded: no seat, nothing asked" ":0" "$out:$(pane_gets)"
+
+printf '\n--- 15. records with no heartbeat are read quietly ---\n'
+# A `seen` never written reads as none, as ever, with no message of the
+# shell's: `< seen 2>/dev/null` said one, its input redirection failing before
+# the one meant to hide it is in effect.
+fresh quiet
+mkdir -p "$(SESS q1)" "$(SESS q3)" "$(SESS q4)" "$(SESS q5)" "$(SESS q6)" "$(SESS q7)" "$REEVE_HOME/state/trails"
+printf 'q2\n' > "$(SESS q1)/successor"
+out=$(bash -c '. "$1"; successor_of q1' _ "$LIB" 2>"$SCRATCH/err15")
+eq "15 successor_of: the successor, quietly" "q2:" "$out:$(cat "$SCRATCH/err15")"
+printf 'session=q3\nended=%s\n' "$(date +%s)" > "$REEVE_HOME/state/trails/t15"
+bash -c '. "$1"; session_ended q3' _ "$LIB" 2>"$SCRATCH/err15"; rc=$?
+eq "15 session_ended: ended, quietly" "0:" "$rc:$(cat "$SCRATCH/err15")"
+printf 'w9:p1@%s\n' "$SOCK" > "$(SESS q4)/pane"; printf 'w9:p1@%s\n' "$SOCK" > "$(SESS q5)/pane"
+date +%s > "$(SESS q5)/seen"
+bash -c '. "$1"; pane_superseded q4 "$2"' _ "$LIB" "w9:p1@$SOCK" 2>"$SCRATCH/err15"; rc=$?
+eq "15 pane_superseded, its own seen missing: superseded, quietly" "0:" "$rc:$(cat "$SCRATCH/err15")"
+printf 'w8:p1@%s\n' "$SOCK" > "$(SESS q6)/pane"; printf 'w8:p1@%s\n' "$SOCK" > "$(SESS q7)/pane"
+printf '1\n' > "$(SESS q6)/seen"
+bash -c '. "$1"; pane_superseded q6 "$2"' _ "$LIB" "w8:p1@$SOCK" 2>"$SCRATCH/err15"; rc=$?
+eq "15 pane_superseded, the other's seen missing: not superseded, quietly" "1:" "$rc:$(cat "$SCRATCH/err15")"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

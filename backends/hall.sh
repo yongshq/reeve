@@ -384,6 +384,20 @@ _h_own_ws() {
   printf '%s\n' "$ws"
 }
 
+# Optional. The workspace this reeve's own pane, $HALL_PANE_ID, sits in now,
+# read live (_h_own_ws), for the seat strict seating records (reeve_workspace
+# in reeve-lib.sh): $HALL_WORKSPACE_ID names the one the pane started in. Only
+# on the server $HALL_SOCKET_PATH names, the pane's own, and never from a hand.
+# rc 1, printing nothing, when it cannot be read; the caller then keeps the
+# variable.
+reeve_backend_hall_own_workspace() {
+  local sock
+  [ -z "${REEVE_HAND:-}" ] && [ -n "${HALL_SOCKET_PATH:-}" ] || return 1
+  sock=$(_h_sock)
+  [ "$sock" = "$HALL_SOCKET_PATH" ] || return 1
+  _h_own_ws
+}
+
 # _h_reeve_first <ws> [<doc>]   put this reeve's own tab first in <ws>, its group, when
 # it is not: hall appends every new tab, so a reeve relaunched in a new tab, or
 # started in a later one, or a tab dragged, leaves hands ahead of it. Its own tab

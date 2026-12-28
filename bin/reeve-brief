@@ -26,6 +26,9 @@ case ${1:-} in -h|--help) print_help "$0"; exit 0 ;; esac
 
 # Strict seating: a session in a pane or workspace another live reeve holds is
 # no reeve, so it briefs nothing, and writes nothing on the way to saying so.
+# Its workspace read here, in this shell, so session_touch below asks hall
+# nothing again.
+reeve_workspace_load
 if rival=$(seat_rival); then die "$(seat_refusal "$rival")"; fi
 
 # This session is doing something, so it is demonstrably still here. What the

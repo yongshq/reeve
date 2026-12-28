@@ -86,6 +86,7 @@ the call, and every caller treats that refusal as a no and carries on.
 | `pane_vacant` | `<pane-id> <socket>` | nothing | 0 only when that server answers that the pane is gone or runs no harness. 3 when it answers that a harness runs there. Anything it cannot check is 1. Every caller reads any non-zero as no; 3 only lets a refusal say the pane was asked. Used so a reeve that crashed stops holding its name |
 | `group_gone` | `<target>` | nothing | 0 only when the target opened inside a group and the server answers that group is gone. Used by the sentry to say a hand died with its reeve's workspace |
 | `place` | none | one line: the name of the session the backend talks to | 0 if it can say. Kept in an errand's record (`place=`) and beside a reeve's pane (`state/sessions/<sid>/place`, `<backend> <name>`), for `bin/reeve-listing`. herdr has none |
+| `own_workspace` | none | one line: the workspace id this reeve's own pane sits in now | 0 if it can say. hall reads it live from `$HALL_PANE_ID` (`hall pane get`, never `$HALL_WORKSPACE_ID` alone), only on the server `$HALL_SOCKET_PATH` names, never from a hand. Used by `reeve_workspace` in `bin/reeve-lib.sh`, the workspace strict seating records (`state/sessions/<sid>/workspace`), once per command; unread, that keeps `$HALL_WORKSPACE_ID`. herdr has none, and its seat stays `$HERDR_WORKSPACE_ID` |
 | `dismiss_dialog` | `<target>` | nothing | 0 if the backend's way of saying no to a dialog was sent: herdr presses Escape. Never anything that could answer Allow. 3, nothing sent, if the session no longer reads `waiting` just before the key. Says nothing about whether the dialog went; the caller reads `attention_state` again. Used by `bin/reeve-deny` |
 
 A group is a reeve's own place, labelled with its name, and its hands open inside it: herdr tabs in
@@ -115,7 +116,9 @@ On hall the workspace it runs in is the one its pane, `$HALL_PANE_ID`, sits in n
 the same `hall pane get` that names its tab, one per call: `$HALL_WORKSPACE_ID` names the workspace
 the pane started in, and a pane moved since leaves it naming the old one, which is never relabelled.
 A pane whose workspace cannot be read falls back to `$HALL_WORKSPACE_ID`, as before; with that unset
-there is no own workspace, as before. A reeve holds its group for
+there is no own workspace, as before. The seat strict seating records for a reeve on hall, its
+`workspace`, is read the same live way (`own_workspace`), so a reeve whose pane moved holds the
+workspace it sits in now and lets go of the one it left. A reeve holds its group for
 as long as its recorded pane is open, whatever its heartbeat says; only `pane_gone` on that pane's
 own server frees it, and a pane that cannot be checked keeps it held. A reeve with no pane, in a
 plain terminal, holds it while its heartbeat is fresh. herdr group ids carry their server's socket

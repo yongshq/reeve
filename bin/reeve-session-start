@@ -768,8 +768,10 @@ if [ "$mode" = hook ]; then
   [ "$source" = resume ] && [ -n "$(session_name "$sid")" ] && REEVE_SESSION=$sid session_touch
   # Strict seating for that reeve: resumed where another live reeve now holds
   # the seat, it is told so here, trail or none, before the cheap exit below.
+  # Its workspace is read in this shell (reeve_workspace_load), so the seat
+  # asked again below asks hall nothing more.
   if [ "$source" = resume ] && own=$(session_name "$sid") && [ -n "$own" ] \
-      && seat=$(REEVE_SESSION=$sid seat_rival); then
+      && reeve_workspace_load && seat=$(REEVE_SESSION=$sid seat_rival); then
     seat_refused "$seat" "$own"
   fi
   # The cheap exit every other session on the machine takes: no trail here,
@@ -821,7 +823,7 @@ else
   # it, so "nothing to resume" would read as the reeve and its hands gone.
   # A reeve's own session, named, where another live reeve holds the seat:
   # that, not "nothing to resume".
-  if [ -z "$f$pred" ] && own=$(session_name "$sid") && [ -n "$own" ] && seat=$(seat_rival); then
+  if [ -z "$f$pred" ] && own=$(session_name "$sid") && [ -n "$own" ] && reeve_workspace_load && seat=$(seat_rival); then
     seat_refused "$seat" "$own"
   fi
   if [ -z "$f$pred" ] && [ "$mode" = resume ] && line=$(already_carried); then
@@ -851,6 +853,7 @@ same=no
 # running, so this is a session nested in it, not its /clear or restart) or in
 # this workspace, its harness started before this one's. Nothing is offered, routed or taken, and this session is told
 # who holds the seat; the trail stays for the reeve it belongs to.
+reeve_workspace_load
 if seat=$(REEVE_SESSION=$sid seat_rival); then
   seat_refused "$seat" "$(session_name "$sid")"
 fi

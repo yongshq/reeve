@@ -801,14 +801,42 @@ reeve_pane() {
 # id>@<server socket>`, the shape a group id has (reeve_group), so the two
 # compare. Nothing outside herdr or hall, or where the multiplexer does not say:
 # a hand has it taken away at launch, being no reeve.
+#
+# Inside hall, read live from the pane (the backend's own_workspace, hall pane
+# get): $HALL_WORKSPACE_ID names the workspace the pane started in, and a pane
+# moved since leaves it naming the old one, so strict seating would keep the
+# seat there and refuse a reeve in the workspace this one left. Unread, the
+# variable stands, as it always did; with it unset, none, as before. Asked once
+# per command (reeve_workspace_load), never per record.
 reeve_workspace() {
   if [ "${HALL_ENV:-}" = 1 ]; then
-    [ -n "${HALL_WORKSPACE_ID:-}" ] || return 0
-    printf '%s%s' "$HALL_WORKSPACE_ID" "${HALL_SOCKET_PATH:+@$HALL_SOCKET_PATH}" | tr -d '[:space:]'
+    reeve_workspace_load
+    printf '%s' "${_REEVE_WS:-}"
     return 0
   fi
   [ -n "${HERDR_WORKSPACE_ID:-}" ] || return 0
   printf '%s%s' "$HERDR_WORKSPACE_ID" "${HERDR_SOCKET_PATH:+@$HERDR_SOCKET_PATH}" | tr -d '[:space:]'
+}
+
+# reeve_workspace_load   read the hall workspace reeve_workspace prints into
+# _REEVE_WS, once for the variables it reads from: a later call in this shell,
+# or in a subshell of it, asks hall nothing. Called where it runs in the shell
+# of the command itself (pane_store, seat_rival, and a command before its first
+# `$(seat_rival)`), since one made inside `$(...)` is lost with it. A long
+# running loop (the sentry) clears _REEVE_WS_KEY each poll to read it afresh.
+reeve_workspace_load() {
+  local key w=''
+  [ "${HALL_ENV:-}" = 1 ] || return 0
+  key="${HALL_WORKSPACE_ID:-}|${HALL_PANE_ID:-}|${HALL_SOCKET_PATH:-}|${REEVE_HAND:-}"
+  [ "${_REEVE_WS_KEY:-}" = "$key" ] && return 0
+  _REEVE_WS_KEY=$key _REEVE_WS=''
+  [ -n "${HALL_WORKSPACE_ID:-}" ] || return 0
+  if [ -n "${HALL_PANE_ID:-}" ] && [ -n "${HALL_SOCKET_PATH:-}" ] && [ -z "${REEVE_HAND:-}" ]; then
+    w=$("$REEVE_ROOT_D/bin/reeve-backend" call own_workspace --backend hall 2>/dev/null | head -n 1)
+  fi
+  [ -n "$w" ] || w=$HALL_WORKSPACE_ID
+  _REEVE_WS=$(printf '%s%s' "$w" "${HALL_SOCKET_PATH:+@$HALL_SOCKET_PATH}" | tr -d '[:space:]')
+  return 0
 }
 
 # pane_eq <a> <b>   one pane. A record written before the socket was kept holds
@@ -1069,7 +1097,7 @@ successor_of() {
   [ -n "$n" ] && n=$(REEVE_SESSION=$n reeve_session)
   [ -n "$n" ] || return 0
   m=$(file_mtime "$d/successor")
-  seen=$(tr -dc '0-9' < "$d/seen" 2>/dev/null)
+  seen=$(marker_read "$d/seen" | tr -dc '0-9')
   slack=$(config_get resume-slack 60)
   case $slack in ''|*[!0-9]*) slack=60 ;; esac
   case $m in *[!0-9]*) m='' ;; esac
@@ -1228,7 +1256,7 @@ session_ended() {
   [ -n "$sid" ] || return 1
   [ -n "$(successor_of "$sid")" ] && return 0
   [ -d "$REEVE_HOME_D/state/trails" ] || return 1
-  seen=$(tr -dc '0-9' < "$(session_dir "$sid")/seen" 2>/dev/null)
+  seen=$(marker_read "$(session_dir "$sid")/seen" | tr -dc '0-9')
   slack=$(config_get resume-slack 60)
   case $slack in ''|*[!0-9]*) slack=60 ;; esac
   while IFS= read -r f; do
@@ -1259,7 +1287,7 @@ pane_superseded() {
   local sid=$1 pane=$2 seen f d k s hp=''
   [ "$(session_state "$sid")" = alive ] && return 1
   [ "$(harness_state "$sid")" = alive ] && hp=$(harness_recorded "$sid")
-  seen=$(tr -dc '0-9' < "$(session_dir "$sid")/seen" 2>/dev/null)
+  seen=$(marker_read "$(session_dir "$sid")/seen" | tr -dc '0-9')
   [ -n "$seen" ] || seen=0
   while IFS= read -r f; do
     [ -n "$f" ] || continue
@@ -1270,7 +1298,7 @@ pane_superseded() {
       s=$(harness_recorded "$k")
       [ -z "$s" ] || [ "$s" = "$hp" ] || continue
     fi
-    s=$(tr -dc '0-9' < "$d/seen" 2>/dev/null)
+    s=$(marker_read "$d/seen" | tr -dc '0-9')
     [ -n "$s" ] && [ "$s" -gt "$seen" ] && return 0
   done <<PANE_SUPERSEDED_EOF
 $(grep -lF -- "${pane%%@*}" "$REEVE_HOME_D"/state/sessions/*/pane 2>/dev/null)
@@ -1476,7 +1504,7 @@ pane_store() {
   local d p w b='' n='' rest; p=$(reeve_pane); [ -n "$p" ] || return 0
   d=$(session_dir "$1")
   mkdir -p "$d" 2>/dev/null || return 0
-  w=$(reeve_workspace)
+  reeve_workspace_load; w=$(reeve_workspace)
   if [ -z "$w" ]; then
     rm -f "$d/workspace" 2>/dev/null
   elif [ "$(head -n 1 "$d/workspace" 2>/dev/null)" != "$w" ]; then
@@ -1624,9 +1652,10 @@ seat_rival() {
   local me pane ws b mine rank f d k n kp kw kg how kh top
   me=$(reeve_session); [ -n "$me" ] || return 1
   [ -z "${REEVE_HAND:-}" ] || return 1
-  pane=$(reeve_pane); ws=$(reeve_workspace)
-  [ -n "$pane$ws" ] || return 1
+  # No record to sit beside, no seat to read: hall is not asked.
   [ -d "$REEVE_HOME_D/state/sessions" ] || return 1
+  reeve_workspace_load; pane=$(reeve_pane); ws=$(reeve_workspace)
+  [ -n "$pane$ws" ] || return 1
   b=herdr; [ "${HALL_ENV:-}" = 1 ] && b=hall
   mine=$(harness_pid)
   rank=''
