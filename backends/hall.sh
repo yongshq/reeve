@@ -338,21 +338,40 @@ _h_known_group() {
   return 1
 }
 
+# _h_own_tab   print the tab this reeve's own pane, $HALL_PANE_ID, sits in now,
+# as its server reports it; rc 1, printing nothing, when the pane id is unset or
+# the server cannot say. Asked live, never $HALL_TAB_ID: that is the tab hall
+# spawned the pane in, and a pane moved to another tab (`hall pane move`)
+# leaves it naming the old one, which may still hold the liege's own panes.
+_h_own_tab() {
+  local pane=${HALL_PANE_ID:-} tab
+  [ -n "$pane" ] || return 1
+  # hall's own error document is dropped: the callers say what it cost.
+  tab=$(_h pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // empty' 2>/dev/null)
+  [ -n "$tab" ] || return 1
+  printf '%s\n' "$tab"
+}
+
 # _h_reeve_first <ws>   put this reeve's own tab first in <ws>, its group, when
 # it is not: hall appends every new tab, so a reeve relaunched in a new tab, or
 # started in a later one, or a tab dragged, leaves hands ahead of it. Its own tab
-# only, $HALL_TAB_ID, and only when it sits in <ws> on the server _h talks to;
-# never from a hand. The other tabs keep their order. Best effort: a failed
-# read or move is one note on stderr and rc 0, never a failed dispatch or name.
-# config/reeve-tab-first set to `off` leaves the order alone. Asked once per
-# command: by ensure_group only for reeve-name (REEVE_GROUP_NO_CREATE), and by
-# create_endpoint once a hand's tab is open, so a dispatch says a failure once.
+# only, the one _h_own_tab reads live, and only when it sits in <ws> on the
+# server _h talks to; never from a hand. The other tabs keep their order. Best
+# effort: a failed read or move is one note on stderr and rc 0, never a failed
+# dispatch or name; a tab that cannot be read is no move and no note.
+# config/reeve-tab-first set to `off`, `0`, `no` or `false`, in any case,
+# leaves the order alone. Asked once per command: by ensure_group only for
+# reeve-name (REEVE_GROUP_NO_CREATE), and by create_endpoint once a hand's tab
+# is open, so a dispatch says a failure once.
 _h_reeve_first() {
-  local ws=$1 tab=${HALL_TAB_ID:-} sock doc at
-  [ -n "$ws" ] && [ -n "$tab" ] && [ -z "${REEVE_HAND:-}" ] || return 0
-  if command -v config_get >/dev/null 2>&1 && [ "$(config_get reeve-tab-first on)" = off ]; then return 0; fi
+  local ws=$1 tab sock doc at
+  [ -n "$ws" ] && [ -n "${HALL_PANE_ID:-}" ] && [ -z "${REEVE_HAND:-}" ] || return 0
+  if command -v config_get >/dev/null 2>&1; then
+    case $(config_get reeve-tab-first on | tr '[:upper:]' '[:lower:]') in off|0|no|false) return 0 ;; esac
+  fi
   sock=$(_h_sock)
   [ -n "$sock" ] && [ "$sock" = "${HALL_SOCKET_PATH:-}" ] || return 0
+  tab=$(_h_own_tab) || return 0
   doc=$(_h tab list --workspace "$ws") \
     || { echo "hall: could not list the tabs of workspace $ws, so this reeve's tab was not put first" >&2; return 0; }
   at=$(printf '%s' "$doc" | jq -r --arg t "$tab" '[.result.tabs[]?.tab_id] | index($t) // empty' 2>/dev/null)
@@ -679,17 +698,18 @@ reeve_backend_hall_kill() {
 }
 
 reeve_backend_hall_label_own() {
-  # Optional. Only $HALL_TAB_ID, the tab hall put this process in, and only
-  # when that id is on the server _h talks to. Never from a hand. Never any
-  # other tab.
-  local tab=${HALL_TAB_ID:-} sock
+  # Optional. Only the tab this process's own pane, $HALL_PANE_ID, sits in
+  # now, read live by _h_own_tab (never $HALL_TAB_ID, stale once the pane is
+  # moved), and only when that pane is on the server _h talks to. Never from a
+  # hand. Never any other tab.
+  local pane=${HALL_PANE_ID:-} sock tab
   [ -z "${REEVE_HAND:-}" ] || { echo "hall: a hand never labels its tab with a reeve's name" >&2; return 1; }
-  [ -n "$tab" ] || { echo "hall: no HALL_TAB_ID, so no tab of this reeve's to label" >&2; return 1; }
+  [ -n "$pane" ] || { echo "hall: no HALL_PANE_ID, so no tab of this reeve's to label" >&2; return 1; }
   sock=$(_h_sock)
   if [ -z "$sock" ] || [ "$sock" != "${HALL_SOCKET_PATH:-}" ]; then
-    echo "hall: tab $tab is not on the server this backend talks to, so it was not labelled" >&2; return 1
+    echo "hall: pane $pane is not on the server this backend talks to, so its tab was not labelled" >&2; return 1
   fi
-  _h tab get "$tab" >/dev/null || { echo "hall: tab $tab cannot be read, so it was not labelled" >&2; return 1; }
+  tab=$(_h_own_tab) || { echo "hall: the tab of pane $pane cannot be read, so it was not labelled" >&2; return 1; }
   _h tab rename "$tab" "$1" >/dev/null
 }
 

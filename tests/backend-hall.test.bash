@@ -68,6 +68,9 @@ chmod +x "$FAKE/herdr"
 # STUB_TABS_FILE a file holding one workspace's tab ids in order, on one line:
 # tab list reads it, tab create appends to it, tab move <tab> 0 puts that tab
 # first; tab list is refused when unset. STUB_MOVE_FAIL refuses every move.
+# STUB_PANE_TABS_FILE a file of `<pane> <tab>` lines, the tab each pane sits in
+# now: pane get answers for a pane named there with that tab_id, so a test
+# moves a pane to another tab, as `hall pane move` does, by rewriting its line.
 cat > "$FAKE/hall" <<'HALL'
 #!/usr/bin/env bash
 printf '%s |sock=%s|ses=%s|cli=%s\n' "$*" "${HALL_SOCKET_PATH-}" "${HALL_SESSION-}" "${HALL_CLIENT_SOCKET_PATH-}" >> "$STUB_LOG"
@@ -131,6 +134,10 @@ case "$1 $2" in
     for t in ${STUB_TABS:-}; do [ "$t" = "$3" ] && { printf '{"result":{"tab":{"tab_id":"%s"}}}\n' "$3"; exit 0; }; done
     printf '{"error":{"code":"tab_not_found"}}\n' >&2; exit 1 ;;
   'pane get')
+    if [ -n "${STUB_PANE_TABS_FILE:-}" ] && [ -f "$STUB_PANE_TABS_FILE" ]; then
+      t=$(awk -v p="$3" '$1 == p { print $2; exit }' "$STUB_PANE_TABS_FILE")
+      [ -n "$t" ] && { printf '{"result":{"pane":{"pane_id":"%s","tab_id":"%s","cwd":"%s"}}}\n' "$3" "$t" "${STUB_CWD:-}"; exit 0; }
+    fi
     for p in ${STUB_PANES:-}; do [ "$p" = "$3" ] && { printf '{"result":{"pane":{"pane_id":"%s","cwd":"%s"}}}\n' "$3" "${STUB_CWD:-}"; exit 0; }; done
     [ -n "${STUB_PANE_ERR:-}" ] && { printf '{"error":{"code":"server_error"}}\n' >&2; exit 1; }
     printf '{"error":{"code":"pane_not_found"}}\n' >&2; exit 1 ;;
@@ -292,17 +299,28 @@ eq  "5 its text goes unprefixed, no leading space"          "$(grep '^pane run '
 unset REEVE_HALL_SOCKET
 
 echo "--- 6. label_own: its own tab only ---"
-export STUB_TABS='w61:t1'
-HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w61:t1 h label_own Aldric; rc=$?
-eq  "6 its own tab, by HALL_TAB_ID"                         "$rc:$(grep '^tab rename' "$LOG" | cut -d'|' -f1)" "0:tab rename w61:t1 Aldric "
-HALL_SOCKET_PATH=$STUB_SOCK h label_own Aldric 2>"$SCRATCH/err"; rc=$?
-eq  "6 never HERDR_TAB_ID's"                                "$rc:$(grep -c '^tab rename' "$LOG")" "1:0"
-has "6 saying it has none of its own"                       "$(cat "$SCRATCH/err")" "no HALL_TAB_ID"
-REEVE_HALL_SOCKET=/elsewhere.sock HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w61:t1 h label_own Aldric 2>/dev/null; rc=$?
+# Its own tab is the one its own pane, HALL_PANE_ID, sits in now, read live:
+# HALL_TAB_ID is the tab hall spawned the pane in, stale once it is moved.
+PT6="$SCRATCH/pane-tabs6"; printf 'w61:p1 w61:t1\n' > "$PT6"; export STUB_PANE_TABS_FILE="$PT6"
+HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w61:p1 HALL_TAB_ID=w61:t1 h label_own Aldric; rc=$?
+eq  "6 its own tab, the one its pane is in"                 "$rc:$(grep '^tab rename' "$LOG" | cut -d'|' -f1)" "0:tab rename w61:t1 Aldric "
+has "6 asked of its own pane"                               "$(calls)" "pane get w61:p1 |sock=$STUB_SOCK|"
+printf 'w61:p1 w61:t3\n' > "$PT6"   # the pane moved to a tab of its own; t1 still holds the liege's
+HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w61:p1 HALL_TAB_ID=w61:t1 h label_own Aldric; rc=$?
+eq  "6 moved: the tab it is in now, never the old one"      "$rc:$(grep '^tab rename' "$LOG" | cut -d'|' -f1)" "0:tab rename w61:t3 Aldric "
+: > "$PT6"
+HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w61:p1 HALL_TAB_ID=w61:t1 h label_own Aldric 2>"$SCRATCH/err"; rc=$?
+eq  "6 a pane whose tab cannot be read labels nothing"      "$rc:$(grep -c '^tab rename' "$LOG")" "1:0"
+has "6 saying so"                                           "$(cat "$SCRATCH/err")" "the tab of pane w61:p1 cannot be read"
+printf 'w61:p1 w61:t1\n' > "$PT6"
+HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w61:t1 h label_own Aldric 2>"$SCRATCH/err"; rc=$?
+eq  "6 never HALL_TAB_ID or HERDR_TAB_ID without its pane"  "$rc:$(grep -c '^tab rename' "$LOG"):$(grep -c . "$LOG")" "1:0:0"
+has "6 saying it has none of its own"                       "$(cat "$SCRATCH/err")" "no HALL_PANE_ID"
+REEVE_HALL_SOCKET=/elsewhere.sock HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w61:p1 h label_own Aldric 2>/dev/null; rc=$?
 eq  "6 never a tab on another server"                       "$rc:$(grep -c '^tab rename' "$LOG")" "1:0"
-REEVE_HAND=one HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w61:t1 h label_own Aldric 2>/dev/null; rc=$?
+REEVE_HAND=one HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w61:p1 h label_own Aldric 2>/dev/null; rc=$?
 eq  "6 never from a hand"                                   "$rc:$(grep -c '^tab rename' "$LOG")" "1:0"
-unset STUB_TABS
+unset STUB_PANE_TABS_FILE
 
 echo "--- 7. pane_gone and pane_vacant ask the socket they are given ---"
 pg() { h "$@" && echo yes || echo no; }
@@ -332,10 +350,10 @@ echo "--- 9. a reeve inside hall: its pane key, its place, its name gate ---"
 SESS="$REEVE_HOME/state/sessions"
 inhall() { # inhall <sid> <pane> [args...]   reeve-name inside hall
   local sid=$1 pane=$2; shift 2
-  : > "$LOG"
+  : > "$LOG"; printf '%s w61:t2\n' "$pane" > "$SCRATCH/pane-tabs9"
   env HALL_ENV=1 HALL_SOCKET_PATH="$STUB_SOCK" HALL_PANE_ID="$pane" HALL_TAB_ID=w61:t2 \
     HALL_WORKSPACE_ID=w61 HALL_SESSION=dev REEVE_BACKEND=hall REEVE_SESSION="$sid" \
-    STUB_WS=w61 STUB_TABS=w61:t2 "$ROOT/bin/reeve-name" "$@" 2>"$SCRATCH/err"
+    STUB_WS=w61 STUB_TABS=w61:t2 STUB_PANE_TABS_FILE="$SCRATCH/pane-tabs9" "$ROOT/bin/reeve-name" "$@" 2>"$SCRATCH/err"
 }
 out=$(inhall r1 w61:p1)
 eq  "9 the pane key is hall's pane on hall's socket"        "$(cat "$SESS/r1/pane")" "w61:p1@$STUB_SOCK"
@@ -462,9 +480,10 @@ GH="$SCRATCH/ghost"
 ghost() { # ghost <sid> [VAR=value...]   that repro's reeve-name, bare
   local sid=$1; shift
   rm -rf "$GH"; mkdir -p "$GH/state" "$GH/config"; : > "$LOG"
+  printf 'w7:p1 w7:t92\n' > "$SCRATCH/pane-tabs13"
   env -u REEVE_HALL_BIN REEVE_HOME="$GH" REEVE_SESSION="$sid" REEVE_BACKEND=hall HALL_BIN_PATH="$FAKE/hall" \
     HERDR_ENV=1 HERDR_PANE_ID=w5:p1 HERDR_SOCKET_PATH="$SCRATCH/fake-herdr.sock" HALL_TAB_ID=w7:t92 \
-    STUB_WS='w7 w8' STUB_TABS='w7:t92' "$@" "$ROOT/bin/reeve-name" 2>"$SCRATCH/err"
+    STUB_WS='w7 w8' STUB_TABS='w7:t92' STUB_PANE_TABS_FILE="$SCRATCH/pane-tabs13" "$@" "$ROOT/bin/reeve-name" 2>"$SCRATCH/err"
 }
 changed() { grep -E '^(workspace (create|rename|close)|tab (create|rename|close)|pane (close|run|send-keys)|worktree open) ' "$LOG"; }
 out=$(ghost n5)
@@ -539,56 +558,88 @@ eq  "13 and reuses a known one"                             "$out" "w7$S"
 echo "--- 14. the reeve's own tab is first in its workspace ---"
 # hall appends every new tab, so a reeve relaunched in a new tab after its
 # hands, or started in a later one, sits behind them. Each hand's tab and each
-# reeve-name put the reeve's own tab, HALL_TAB_ID, first again; the rest keep
-# their order. Best effort: a failure is a note, never a failed call.
+# reeve-name put the reeve's own tab first again; the rest keep their order.
+# Its own tab is the one its pane, HALL_PANE_ID, sits in now, read live, never
+# HALL_TAB_ID, which a pane move leaves naming the old tab. Best effort: a
+# failure is a note, never a failed call.
 TF="$SCRATCH/tabs"; export STUB_TABS_FILE="$TF"
+PT="$SCRATCH/pane-tabs"; export STUB_PANE_TABS_FILE="$PT"
 moves() { grep -c '^tab move ' "$LOG"; }
+printf 'w7:p1 w7:t1\nw61:p1 w61:t2\n' > "$PT"
 printf 'w7:t3 w7:t4 w7:t1' > "$TF"
-out=$(HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w7:t1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S"); rc=$?
+out=$(HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S"); rc=$?
 eq  "14 a hand's tab opens as before"                       "$rc:${out%%#*}" "0:w7|w7:p9|w7:t9"
+has "14 the reeve's tab, read from its own pane"            "$(calls)" "pane get w7:p1 |sock=$STUB_SOCK"
 has "14 the reeve's tab, third, is moved to the front"      "$(calls)" "tab move w7:t1 0 |sock=$STUB_SOCK"
 eq  "14 the hands keep their order after it, the new last"  "$(cat "$TF")" "w7:t1 w7:t3 w7:t4 w7:t9"
-HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w7:t1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
+HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
 eq  "14 already first: no move"                             "$(moves)" 0
 has "14 asked by listing the tabs"                          "$(calls)" "tab list --workspace w7 |sock=$STUB_SOCK"
+# The liege's shell and the reeve shared w7:t1; the reeve's pane was moved to a
+# new tab, w7:t5, and put first. HALL_TAB_ID still says w7:t1, the liege's now.
+printf 'w7:p1 w7:t5\n' > "$PT"
+printf 'w7:t5 w7:t1 w7:t3' > "$TF"
+HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p1 HALL_TAB_ID=w7:t1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
+eq  "14 a moved pane: its tab first already, nothing moves" "$(moves):$(cat "$TF")" "0:w7:t5 w7:t1 w7:t3 w7:t9"
+printf 'w7:t1 w7:t3 w7:t5' > "$TF"
+HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p1 HALL_TAB_ID=w7:t1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
+eq  "14 a moved pane's live tab is moved, never the old one" "$(grep '^tab move ' "$LOG" | cut -d'|' -f1):$(cat "$TF")" "tab move w7:t5 0 :w7:t5 w7:t1 w7:t3 w7:t9"
+: > "$PT"
 printf 'w7:t3 w7:t1' > "$TF"
-out=$(HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w7:t1 STUB_MOVE_FAIL=1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" 2>"$SCRATCH/err"); rc=$?
+HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p1 HALL_TAB_ID=w7:t1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null 2>"$SCRATCH/err"
+eq  "14 a pane whose tab cannot be read: no move, no note"  "$(moves):$(grep -c '^tab list' "$LOG"):$(grep -c . "$SCRATCH/err")" "0:0:0"
+HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w7:t1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
+eq  "14 no HALL_PANE_ID: nothing asked, HALL_TAB_ID unused" "$(moves):$(grep -c '^pane get' "$LOG")" "0:0"
+printf 'w7:p1 w7:t1\nw61:p1 w61:t2\n' > "$PT"
+printf 'w7:t3 w7:t1' > "$TF"
+out=$(HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p1 STUB_MOVE_FAIL=1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" 2>"$SCRATCH/err"); rc=$?
 eq  "14 a refused move still opens the hand"                "$rc:${out%%#*}" "0:w7|w7:p9|w7:t9"
 eq  "14 with one note"                                      "$(grep -c . "$SCRATCH/err")" 1
 has "14 saying the reeve's tab stays where it is"           "$(cat "$SCRATCH/err")" "could not move this reeve's tab w7:t1 to the front of workspace w7"
 printf 'w7:t3 w7:t1' > "$TF"
-out=$(HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w7:t1 STUB_TABS_FILE= h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" 2>"$SCRATCH/err"); rc=$?
+out=$(HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p1 STUB_TABS_FILE= h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" 2>"$SCRATCH/err"); rc=$?
 eq  "14 tabs that cannot be listed: the hand opens"         "$rc:${out%%#*}:$(moves)" "0:w7|w7:p9|w7:t9:0"
 has "14 with a note"                                        "$(cat "$SCRATCH/err")" "could not list the tabs of workspace w7"
 printf 'w7:t3 w7:t4' > "$TF"
-HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w7:t1 HALL_TAB_ID=w8:t1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
-eq  "14 a reeve sitting in another workspace moves nothing" "$(moves)" 0
+HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w61:p1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
+eq  "14 a reeve sitting in another workspace moves nothing" "$(moves):$(grep -c '^pane get w61:p1' "$LOG")" "0:1"
+printf 'w7:p1 w7:t8\n' > "$PT"
+printf 'w7:t3 w7:t4' > "$TF"
+HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
+eq  "14 a tab id not in the workspace's list moves nothing" "$(moves)" 0
+printf 'w7:p1 w7:t1\nw61:p1 w61:t2\n' > "$PT"
 printf 'w7:t3 w7:t1' > "$TF"
-HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w7:t1 REEVE_HAND=x h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
+HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p1 REEVE_HAND=x h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
 eq  "14 never from a hand"                                  "$(moves)" 0
-REEVE_HALL_SOCKET=$STUB_SOCK HALL_TAB_ID=w7:t1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
+REEVE_HALL_SOCKET=$STUB_SOCK HALL_PANE_ID=w7:p1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
 eq  "14 never a tab id off the server it talks to"          "$(moves)" 0
-printf 'off\n' > "$REEVE_HOME/config/reeve-tab-first"
-HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w7:t1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
-eq  "14 config/reeve-tab-first off leaves the order alone"  "$(moves):$(grep -c '^tab list' "$LOG")" "0:0"
+for v in off OFF 0 no No false FALSE; do
+  printf '%s\n' "$v" > "$REEVE_HOME/config/reeve-tab-first"
+  HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
+  eq  "14 config/reeve-tab-first $v leaves the order alone" "$(moves):$(grep -c '^tab list' "$LOG")" "0:0"
+done
+printf 'on\n' > "$REEVE_HOME/config/reeve-tab-first"
+HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p1 h create_endpoint "$PLAIN" "Mason of Aldric" "w7$S" >/dev/null
+eq  "14 config/reeve-tab-first on keeps it"                 "$(moves)" 1
 rm -f "$REEVE_HOME/config/reeve-tab-first"
-HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w7:t1 h create_endpoint "$PLAIN" "scout: x" >/dev/null
+HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p1 h create_endpoint "$PLAIN" "scout: x" >/dev/null
 nas "14 a hand with a workspace of its own lists no tabs"   "$(calls)" "tab list"
 # reeve-name's path: ensure_group under REEVE_GROUP_NO_CREATE, the own
 # workspace or a known one; a dispatch's ensure_group leaves it to the hand's
 # tab, so a refused move is said once.
 printf 'w61:t5 w61:t6 w61:t2' > "$TF"
-out=$(REEVE_GROUP_NO_CREATE=1 HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_TAB_ID=w61:t2 STUB_WS='w61' h ensure_group Aldric)
+out=$(REEVE_GROUP_NO_CREATE=1 HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_PANE_ID=w61:p1 STUB_WS='w61' h ensure_group Aldric)
 eq  "14 reeve-name's relabel puts its tab first"            "$out:$(cat "$TF")" "w61$S:w61:t2 w61:t5 w61:t6"
+printf 'w7:p2 w7:t2\n' >> "$PT"
 printf 'w7:t5 w7:t2' > "$TF"
-out=$(REEVE_GROUP_NO_CREATE=1 HALL_SOCKET_PATH=$STUB_SOCK HALL_TAB_ID=w7:t2 STUB_LABEL=Aldric STUB_WS='w7' h ensure_group Aldric "w7$S")
+out=$(REEVE_GROUP_NO_CREATE=1 HALL_SOCKET_PATH=$STUB_SOCK HALL_PANE_ID=w7:p2 STUB_LABEL=Aldric STUB_WS='w7' h ensure_group Aldric "w7$S")
 eq  "14 in a known workspace too"                           "$out:$(cat "$TF")" "w7$S:w7:t2 w7:t5"
 printf 'w61:t5 w61:t2' > "$TF"
-out=$(REEVE_GROUP_NO_CREATE=1 STUB_LABEL=Bran HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_TAB_ID=w61:t2 STUB_WS='w61' \
+out=$(REEVE_GROUP_NO_CREATE=1 STUB_LABEL=Bran HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_PANE_ID=w61:p1 STUB_WS='w61' \
         h ensure_group Bran "" "w61$S" 2>/dev/null)
 eq  "14 never in a workspace another reeve holds"           "$(moves):$(cat "$TF")" "0:w61:t5 w61:t2"
 printf 'w61:t5 w61:t2' > "$TF"
-HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_TAB_ID=w61:t2 STUB_WS='w61' h ensure_group Aldric >/dev/null
+HALL_SOCKET_PATH=$STUB_SOCK HALL_WORKSPACE_ID=w61 HALL_PANE_ID=w61:p1 STUB_WS='w61' h ensure_group Aldric >/dev/null
 eq  "14 a dispatch's ensure_group leaves it to the hand"    "$(moves)" 0
 
 # Through a dispatch: the reeve in its own workspace, third behind two hands.
@@ -603,6 +654,7 @@ d14() { # d14 <id> [VAR=value...]   brief and dispatch one scout from lead2
   : > "$LOG"
   lead2 REEVE_ROOT="$STUB" STUB_FG=true "$@" "$ROOT/bin/reeve-dispatch" "$id" --harness stub 2>&1
 }
+printf 'w4:p1 w4:t1\n' > "$PT"
 printf 'w4:t2 w4:t3 w4:t1' > "$TF"
 OUT=$(d14 three); RC=$?
 eq  "14 a dispatch with the reeve's tab third succeeds"     "$RC" 0
@@ -614,7 +666,13 @@ printf 'w4:t2 w4:t1' > "$TF"
 OUT=$(d14 five STUB_MOVE_FAIL=1); RC=$?
 eq  "14 a refused move: the dispatch still succeeds"        "$RC" 0
 eq  "14 saying so once"                                     "$(printf '%s\n' "$OUT" | grep -c "could not move this reeve's tab")" 1
-unset STUB_TABS_FILE
+# The reeve's pane moved out of w4:t1, which the liege's shell still holds, to
+# w4:t6; its HALL_TAB_ID still says w4:t1. The dispatch moves w4:t6, never t1.
+printf 'w4:p1 w4:t6\n' > "$PT"
+printf 'w4:t1 w4:t2 w4:t6' > "$TF"
+OUT=$(d14 six); RC=$?
+eq  "14 a moved reeve pane: the dispatch moves its live tab" "$RC:$(grep '^tab move ' "$LOG" | cut -d'|' -f1):$(cat "$TF")" "0:tab move w4:t6 0 :w4:t6 w4:t1 w4:t2 w4:t9"
+unset STUB_TABS_FILE STUB_PANE_TABS_FILE
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]
