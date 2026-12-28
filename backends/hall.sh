@@ -291,6 +291,7 @@ reeve_backend_hall_ensure_group() {
   [ -n "$sock" ] || [ -n "${REEVE_GROUP_NO_CREATE:-}" ] \
     || echo "hall: no server socket found, so no workspace can be reused and $label gets a new one" >&2
   if [ -n "${REEVE_GROUP_KEEP:-}" ] && out=$(_h_known_group "$label" "$known" "$sock" "$@" 2>/dev/null); then
+    [ -z "${REEVE_GROUP_NO_CREATE:-}" ] || _h_reeve_first "$(_h_gid "$out")"
     printf '%s\n' "$out"; return 0
   fi
   ws=${HALL_WORKSPACE_ID:-}
@@ -300,10 +301,14 @@ reeve_backend_hall_ensure_group() {
       echo "hall: workspace $ws belongs to another live reeve, so $label gets a workspace of its own" >&2
     else
       _h workspace rename "$ws" "$label" >/dev/null || :
+      [ -z "${REEVE_GROUP_NO_CREATE:-}" ] || _h_reeve_first "$ws"
       printf '%s@%s\n' "$ws" "$sock"; return 0
     fi
   fi
-  _h_known_group "$label" "$known" "$sock" "$@" && return 0
+  if out=$(_h_known_group "$label" "$known" "$sock" "$@"); then
+    [ -z "${REEVE_GROUP_NO_CREATE:-}" ] || _h_reeve_first "$(_h_gid "$out")"
+    printf '%s\n' "$out"; return 0
+  fi
   [ -z "${REEVE_GROUP_NO_CREATE:-}" ] \
     || { echo "hall: no workspace of this reeve's to label $label, and none is made here" >&2; return 1; }
   out=$(_h workspace create --cwd "${HOME:-$PWD}" --label "$label" --no-focus) || return 1
@@ -333,6 +338,30 @@ _h_known_group() {
   return 1
 }
 
+# _h_reeve_first <ws>   put this reeve's own tab first in <ws>, its group, when
+# it is not: hall appends every new tab, so a reeve relaunched in a new tab, or
+# started in a later one, or a tab dragged, leaves hands ahead of it. Its own tab
+# only, $HALL_TAB_ID, and only when it sits in <ws> on the server _h talks to;
+# never from a hand. The other tabs keep their order. Best effort: a failed
+# read or move is one note on stderr and rc 0, never a failed dispatch or name.
+# config/reeve-tab-first set to `off` leaves the order alone. Asked once per
+# command: by ensure_group only for reeve-name (REEVE_GROUP_NO_CREATE), and by
+# create_endpoint once a hand's tab is open, so a dispatch says a failure once.
+_h_reeve_first() {
+  local ws=$1 tab=${HALL_TAB_ID:-} sock doc at
+  [ -n "$ws" ] && [ -n "$tab" ] && [ -z "${REEVE_HAND:-}" ] || return 0
+  if command -v config_get >/dev/null 2>&1 && [ "$(config_get reeve-tab-first on)" = off ]; then return 0; fi
+  sock=$(_h_sock)
+  [ -n "$sock" ] && [ "$sock" = "${HALL_SOCKET_PATH:-}" ] || return 0
+  doc=$(_h tab list --workspace "$ws") \
+    || { echo "hall: could not list the tabs of workspace $ws, so this reeve's tab was not put first" >&2; return 0; }
+  at=$(printf '%s' "$doc" | jq -r --arg t "$tab" '[.result.tabs[]?.tab_id] | index($t) // empty' 2>/dev/null)
+  [ -n "$at" ] && [ "$at" != 0 ] || return 0   # first already, or not in this workspace
+  _h tab move "$tab" 0 >/dev/null \
+    || echo "hall: could not move this reeve's tab $tab to the front of workspace $ws, so it stays where it is" >&2
+  return 0
+}
+
 reeve_backend_hall_create_endpoint() {
   local cwd=$1 label=$2 group out ws pane tab
   group=$(_h_gid "${3:-}")   # the workspace, without the socket ensure_group checked
@@ -359,6 +388,7 @@ reeve_backend_hall_create_endpoint() {
     fi
     if [ -n "$tab" ] && [ -n "$pane" ]; then
       _h_marked "$out" "$pane" || { _h tab close "$tab" >/dev/null 2>&1; _h_unmarked "$pane"; return 1; }
+      _h_reeve_first "$group"
       printf '%s|%s|%s%s\n' "$group" "$pane" "$tab" "$(_h_ident "$cwd" "$label")"; return 0
     fi
     # A tab with no pane to address is no use to anyone, so it does not linger.

@@ -94,6 +94,16 @@ reads it. A target made inside a group stays opaque too, and `kill` on it closes
 only, **never the group**: the group is usually the workspace the reeve itself runs in, so closing
 it would kill the reeve and every hand beside it.
 
+The reeve's own tab comes first in its group. Both backends append every new tab, so a reeve
+relaunched in a new tab after its hands, started in a later tab, or moved by hand sits behind them.
+hall puts it back with `hall tab move <tab> 0`: in `create_endpoint` once a hand's tab is open, and in
+`ensure_group` under `REEVE_GROUP_NO_CREATE` (`bin/reeve-name`), so a dispatch tries once. Only
+`$HALL_TAB_ID`, only when it sits in that group on the server `$HALL_SOCKET_PATH` names, never from a
+hand, and never in a workspace another reeve holds; the other tabs keep their order and tab ids do
+not change. A failed list or move is one note on stderr, never a failed call. `config/reeve-tab-first`
+set to `off` leaves the order alone. herdr has no tab move command, so herdr.sh leaves the order as
+herdr makes it.
+
 One reeve per group. The workspace a reeve runs in is its group only when no other reeve holds it,
 when the id really is on the server the backend talks to, and never from inside a hand: dispatch
 launches every hand with `REEVE_HAND=<id>` and with `HERDR_WORKSPACE_ID` unset, and `HALL_WORKSPACE_ID`

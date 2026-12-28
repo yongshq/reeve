@@ -238,7 +238,9 @@ workspace. A hand dispatched before that, or on a backend with no group to give,
 its own, and freeing it closes that. The converse is accepted: closing a reeve's workspace closes
 every hand tab in it, mid-errand, and the watch names each one so lost, a `stale:` line ending
 `closed with its reeve's workspace`. A reeve that moves to another workspace keeps sending hands to
-the old one while tabs of its errands are still open there, then to the one it sits in.
+the old one while tabs of its errands are still open there, then to the one it sits in. The reeve's
+own tab stays first, ahead of its hands: hall puts it back there on each dispatch and each
+`reeve-name`; herdr cannot move a tab.
 
 So a scout disappears completely, while a mason loses only its idle session and keeps its copy and
 branch until it lands; landed work's branch goes in the same step as its copy. A `blocked:` hand is
