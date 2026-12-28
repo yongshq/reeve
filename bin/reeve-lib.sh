@@ -1568,10 +1568,12 @@ place_store() {
 # by that harness, the reeve carried on.
 #
 # Its workspace is the one its pane sits in (`workspace`), or the group its
-# hands open in (`group.<backend>`). A holder lets go at once when it is
-# provably gone whatever its harness: ended (session_ended), carried on by this
-# very session, its name passed on, or its pane's server socket gone. Only
-# named records hold anything.
+# hands open in (`group.<backend>`) while that is still its seat (group_seats):
+# a workspace its pane left stays its own only while its hand tabs are open
+# there. A holder lets go at once when it is provably gone whatever its
+# harness: ended (session_ended), carried on by this very session, its name
+# passed on, or its pane's server socket gone. Only named records hold
+# anything.
 #
 # A record with no harness recorded, from before the record existed, never
 # holds a pane, as before. It holds a workspace while its pane is not provably
@@ -1676,8 +1678,12 @@ seat_rival() {
       how=pane
     elif [ -n "$ws" ]; then
       kw=$(head -n 1 "$d/workspace" 2>/dev/null | tr -d '[:space:]')
-      kg=$(head -n 1 "$d/group.$b" 2>/dev/null | tr -d '[:space:]')
-      { pane_eq "$kw" "$ws" || pane_eq "$kg" "$ws"; } && how=workspace
+      if pane_eq "$kw" "$ws"; then
+        how=workspace
+      else
+        kg=$(head -n 1 "$d/group.$b" 2>/dev/null | tr -d '[:space:]')
+        pane_eq "$kg" "$ws" && group_seats "$k" "$b" && how=workspace
+      fi
     fi
     [ -n "$how" ] || continue
     seat_holds "$k" "$how" "$mine" "$rank" || continue
@@ -1911,7 +1917,9 @@ group_known() { # group_known <sid> <backend>   the stored id, or nothing
 # sitting there. Only a pane its server says is gone, or its server's socket
 # gone (pane_server_gone), frees the group, and a pane that cannot be checked
 # holds it. A holder with no pane, a reeve in a plain terminal, holds while its
-# heartbeat is fresh.
+# heartbeat is fresh. A group that is no longer its holder's seat
+# (group_seats: a workspace its pane left, with no hand of its open there) is
+# held by nobody, so a reeve sitting in it now may label it.
 #
 # Given <name>, a record under that same name is this reeve's own past, by the
 # name rule: no two live reeves share one. It holds nothing against this one
@@ -1933,9 +1941,32 @@ group_held_elsewhere() {
       [ "$(session_state "$k")" = alive ] || continue
     fi
     g=$(head -n 1 "$d/group.$b" 2>/dev/null)
-    [ -n "$g" ] && printf '%s\n' "$g"
+    [ -n "$g" ] && group_seats "$k" "$b" && printf '%s\n' "$g"
   done
   return 0
+}
+
+# group_seats <sid> <backend>   0 when that record's group (`group.<backend>`)
+# is still a seat of its reeve: it is the workspace the record's pane sits in
+# (`workspace`), the record has no such workspace (a plain terminal, where the
+# group is the only one it has), it bears no name to look its hands up by, or
+# hands of its name still run there (group_keeps_hands). A reeve whose pane
+# moved keeps the workspace it left only while its hand tabs are open there:
+# `group.<backend>` is rewritten only by reeve_group, at its next name or
+# dispatch, so a reeve that only watched since would otherwise hold the old
+# workspace for good and refuse a new reeve there. Read here, at each ask, so
+# the last hand closing frees it with nothing rewritten. No group recorded is
+# no seat; a hand whose pane its server cannot show is read as gone, as
+# group_keeps_hands reads it for dispatch.
+group_seats() {
+  local d kg kw n
+  d=$(session_dir "$1")
+  kg=$(head -n 1 "$d/group.$2" 2>/dev/null | tr -d '[:space:]'); [ -n "$kg" ] || return 1
+  kw=$(head -n 1 "$d/workspace" 2>/dev/null | tr -d '[:space:]')
+  [ -n "$kw" ] || return 0
+  pane_eq "$kg" "$kw" && return 0
+  n=$(session_name "$1"); [ -n "$n" ] || return 0
+  group_keeps_hands "$REEVE_ROOT_D/bin" "$2" "$n" "$kg"
 }
 
 # group_of_name <sid> <backend> <name>   the group the newest other record under

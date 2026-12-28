@@ -41,7 +41,8 @@
 #  12. a session refused a seat briefs and dispatches nothing
 #  13. a record sharing a live harness, with no heartbeat, is read quietly
 #  14. a hall reeve whose pane moved holds the workspace it sits in now, read
-#      live once per command, and lets go of the one it left
+#      live once per command, and lets go of the one it left, its group
+#      record there included, once no hand tab of its is open there
 #  15. records with no heartbeat are read quietly by successor_of,
 #      session_ended and pane_superseded
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -805,9 +806,13 @@ printf '\n--- 14. a hall reeve whose pane moved holds the workspace it sits in n
 # Aldric had left. The seat is read live from the pane, as the reeve's group
 # is (backends/hall.sh ensure_group); unread, the variable stands.
 # A stateful hall: `pane get` answers from $PANES14, `<pane> <workspace>` per
-# line, only on $SOCK; every call logged. Anything else refused.
+# line, its tab `<workspace>:t1`; `workspace get` and `workspace rename` from
+# $LABELS14, `<workspace> <label>`, for any workspace a pane is in; `tab list`
+# each workspace's one tab. So reeve-name labels the reeve's workspace and
+# records it as its group (`group.hall`). Only on $SOCK; every call logged.
+# Anything else refused.
 LIVE="$SCRATCH/fakebin-live"; mkdir -p "$LIVE"
-PANES14="$SCRATCH/panes14"; LOG14="$SCRATCH/log14"
+PANES14="$SCRATCH/panes14"; LOG14="$SCRATCH/log14"; LABELS14="$SCRATCH/labels14"
 cat > "$LIVE/hall" <<'HALL'
 #!/usr/bin/env bash
 printf '%s |sock=%s\n' "$*" "${HALL_SOCKET_PATH-}" >> "$LOG14"
@@ -817,26 +822,51 @@ case "$1 ${2:-}" in
     w=$(awk -v p="$3" '$1 == p { print $2; exit }' "$PANES14" 2>/dev/null)
     [ -n "$w" ] || { printf '{"error":{"code":"pane_not_found"}}\n' >&2; exit 1; }
     printf '{"result":{"pane":{"pane_id":"%s","tab_id":"%s:t1","workspace_id":"%s"}}}\n' "$3" "$w" "$w" ;;
+  'workspace get')
+    awk -v w="$3" '$2 == w { f = 1 } END { exit !f }' "$PANES14" 2>/dev/null || exit 1
+    l=$(awk -v w="$3" '$1 == w { print $2 }' "$LABELS14" 2>/dev/null | tail -n 1)
+    printf '{"result":{"workspace":{"workspace_id":"%s","label":"%s"}}}\n' "$3" "$l" ;;
+  'workspace rename')
+    printf '%s %s\n' "$3" "$4" >> "$LABELS14"; printf '{"result":{}}\n' ;;
+  'tab list')
+    printf '{"result":{"tabs":[{"tab_id":"%s:t1"}]}}\n' "$4" ;;
   *) exit 1 ;;
 esac
 HALL
 chmod +x "$LIVE/hall"
-export PANES14 LOG14 SOCK14="$SOCK"
+export PANES14 LOG14 LABELS14 SOCK14="$SOCK"
 live_as() { REEVE_HALL_BIN="$LIVE/hall" hall_as "$@"; }
 pane_gets() { grep -c '^pane get ' "$LOG14" 2>/dev/null; }
 fresh moved
 harness; HA=$H
 harness; HF=$H
 harness; HG=$H
-printf 'w1:p2 w1\nw1:p1 w1\nw2:p5 w2\n' > "$PANES14"
+printf 'w1:p2 w1\nw1:p1 w1\nw2:p5 w2\n' > "$PANES14"; : > "$LABELS14"
 eq "14 the reeve is named in its hall pane" "Aldric" "$(live_as a "$HA" w1:p2 w1 "$N" 2>/dev/null)"
 eq "14 its seat, the workspace its pane sits in" "w1@$SOCK" "$(cat "$(SESS a)/workspace" 2>/dev/null)"
+eq "14 and its group, the same workspace, labelled" "w1@$SOCK:Aldric" \
+  "$(cat "$(SESS a)/group.hall" 2>/dev/null):$(awk '$1 == "w1" { print $2 }' "$LABELS14" | tail -n 1)"
 # The pane moves to w2. hall keeps the pane id; HALL_WORKSPACE_ID still says w1.
+# Aldric then only watches: adopt and status, never reeve-name or dispatch,
+# so its group record still names w1.
 printf 'w1:p2 w2\nw1:p1 w1\nw2:p5 w2\n' > "$PANES14"
 live_as a "$HA" w1:p2 w1 "$ADOPT" --mine >/dev/null 2>&1
+live_as a "$HA" w1:p2 w1 "$ROOT/bin/reeve-status" >/dev/null 2>&1
 eq "14 its next command records the workspace it moved to" "w2@$SOCK" "$(cat "$(SESS a)/workspace" 2>/dev/null)"
+eq "14 watching rewrites no group: it still names the one it left" "w1@$SOCK" "$(cat "$(SESS a)/group.hall" 2>/dev/null)"
+# A hand tab of Aldric's errand still open in w1: w1 stays Aldric's, as the
+# group its hands open in (group_keeps_hands), so a new reeve there is refused.
+printf 'reeve=Aldric\nsession=a\noffice=scout\nbackend=hall\ntarget=w1|w1:p9|w1:t9\n' > "$REEVE_HOME/state/t14.meta"
+printf 'w1:p9 w1\n' >> "$PANES14"
+out=$(live_as f "$HF" w1:p1 w1 "$N" 2>&1); rc=$?
+eq "14 a new reeve where its hand tab is still open is refused" "1" "$rc"
+has "14 naming the reeve whose hand is there" "$out" "reeve Aldric (session a) already holds this workspace"
+# The hand's tab closes: nothing rewritten, and w1 is free.
+printf 'w1:p2 w2\nw1:p1 w1\nw2:p5 w2\n' > "$PANES14"
 out=$(live_as f "$HF" w1:p1 w1 "$N" 2>/dev/null); rc=$?
 eq "14 a new reeve in the workspace it left is named" "0:Bran" "$rc:$out"
+eq "14 and takes that workspace as its own group, labelled" "w1@$SOCK:Bran" \
+  "$(cat "$(SESS f)/group.hall" 2>/dev/null):$(awk '$1 == "w1" { print $2 }' "$LABELS14" | tail -n 1)"
 out=$(live_as g "$HG" w2:p5 w2 "$N" 2>&1); rc=$?
 eq "14 one in the workspace it moved to is refused" "1" "$rc"
 has "14 naming the reeve that sits there now" "$out" "reeve Aldric (session a) already holds this workspace"

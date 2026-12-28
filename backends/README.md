@@ -118,7 +118,10 @@ the pane started in, and a pane moved since leaves it naming the old one, which 
 A pane whose workspace cannot be read falls back to `$HALL_WORKSPACE_ID`, as before; with that unset
 there is no own workspace, as before. The seat strict seating records for a reeve on hall, its
 `workspace`, is read the same live way (`own_workspace`), so a reeve whose pane moved holds the
-workspace it sits in now and lets go of the one it left. A reeve holds its group for
+workspace it sits in now and lets go of the one it left, whatever it runs after the move. The one
+exception is its hands: while a hand tab of its errands is still open in the workspace it left, its
+recorded group (`group.<backend>`) there stays its seat too, and lets go once the last of those tabs
+closes, read afresh at each ask (`group_seats` in `bin/reeve-lib.sh`). A reeve holds its group for
 as long as its recorded pane is open, whatever its heartbeat says; only `pane_gone` on that pane's
 own server frees it, and a pane that cannot be checked keeps it held. A reeve with no pane, in a
 plain terminal, holds it while its heartbeat is fresh. herdr group ids carry their server's socket

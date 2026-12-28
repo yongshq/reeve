@@ -135,7 +135,7 @@ case $cmd in
       # quiet, not live, so the refusal says when it was last seen, and whether
       # its pane could be asked at all.
       where=elsewhere; [ -n "$(reeve_pane)" ] && where='on another pane'
-      seen=$(tr -dc '0-9' < "$(session_dir "$rival")/seen" 2>/dev/null)
+      seen=$(marker_read "$(session_dir "$rival")/seen" | tr -dc '0-9')
       if [ -n "$seen" ]; then
         seen="last seen $(( ${REEVE_NOW:-$(date +%s)} - seen ))s ago"
       else
