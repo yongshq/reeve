@@ -1182,6 +1182,8 @@ has "14 MXv: and labels nothing, naming Aldric" "$out" \
   "no workspace of this reeve's to label Bran: reeve Aldric (session a) already holds the one it sits in"
 hasnt "14 MXv: no workspace renamed" "$(cat "$LOG14")" "workspace rename"
 hasnt "14 MXv: none made" "$(cat "$LOG14")" "workspace create"
+hasnt "14 MXv: nor its own tab" "$(cat "$LOG14")" "tab rename"
+hasnt "14 MXv: nor any tab moved" "$(cat "$LOG14")" "tab move"
 out=$(live_as a "$HA" wE:p1 wE "$N" 2>&1); rc=$?
 hasnt "14 MXv: Aldric's next reeve-name finds wE to label" "$out" "no workspace of this reeve's"
 eq "14 MXv: and relabels wE Aldric, its group again" "0:wE@$SOCK:Aldric" \
