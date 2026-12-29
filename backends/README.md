@@ -136,13 +136,14 @@ to. So a reeve whose pane moved back into a workspace another named reeve sits i
 failing there, is not seen by that other reeve until its own next good read: for that one window
 both act there side by side, briefing and dispatching, and the workspace keeps the other's label.
 The next good read ends it, the seat order deciding which of the two keeps the workspace. Hall now
-refuses that move at the door (`pane move` fails with `reeve_workspace_held` when another live
-listed reeve sits in the target workspace), so the window needs hall's guard to fail open (no
-`[reeve] listing_command`, or a listing that fails, outlasts `listing_timeout_ms` or does not read)
-or a move made by an older hall or another client path. The seat order above stays the backstop;
-herdr has no such guard. That
-command's own seat check goes by the recorded one, as its
-last good read did: this session's record for the pane, else, after a `/clear`, the record of the
+refuses that move at the door: `pane move` fails with `reeve_workspace_held` when the mover is a
+live listed reeve of that hall session and the target is another existing workspace holding another
+live listed reeve of the same session. So the window needs the guard to fail open (no
+`[reeve] listing_command`, or a listing that fails, outlasts `listing_timeout_ms` or does not
+read), a listing that does not show both reeves live (one quiet past session-stale without the
+gauge's statusLine `refreshInterval`, or not listed at all, with no errand in flight and not live),
+or a move on a hall without the guard. The seat order above stays the backstop; herdr has no such
+guard. The command whose read went unanswered goes by the recorded seat, as its last good read did: this session's record for the pane, else, after a `/clear`, the record of the
 session it replaced on that same pane and harness, so its own unread refuses a `/clear` or a resume
 only where a good read would too, as long as the pane moved no more than once since its last good
 read. Only with none recorded for the pane does it fall back to the variable. A pane
