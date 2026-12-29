@@ -135,7 +135,12 @@ label. The cost of that: the side file cannot tell a workspace the pane left fro
 to. So a reeve whose pane moved back into a workspace another named reeve sits in now, with its read
 failing there, is not seen by that other reeve until its own next good read: for that one window
 both act there side by side, briefing and dispatching, and the workspace keeps the other's label.
-The next good read ends it, the seat order deciding which of the two keeps the workspace. That
+The next good read ends it, the seat order deciding which of the two keeps the workspace. Hall now
+refuses that move at the door (`pane move` fails with `reeve_workspace_held` when another live
+listed reeve sits in the target workspace), so the window needs hall's guard to fail open (no
+`[reeve] listing_command`, or a listing that fails, outlasts `listing_timeout_ms` or does not read)
+or a move made by an older hall or another client path. The seat order above stays the backstop;
+herdr has no such guard. That
 command's own seat check goes by the recorded one, as its
 last good read did: this session's record for the pane, else, after a `/clear`, the record of the
 session it replaced on that same pane and harness, so its own unread refuses a `/clear` or a resume
