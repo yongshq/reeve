@@ -296,6 +296,11 @@ fi
 # because a machine without it is one where no hand checks a page it changed,
 # and that is worth knowing before the first one comes back unchecked.
 hdr "household browser (how a hand looks at a page it changed)"
+# Not chosen yet is one-time setup the liege still owes (setup_pending): the
+# reeve carries it in every reply until it is settled.
+if printf '%s\n' "$(setup_pending)" | grep -qx browser; then
+  printf '  SETUP       setup incomplete: browser; %s\n' "$(setup_how_browser)"; WARN=$((WARN+1))
+fi
 if chrome=$(browser_check); then
   if ! bmode=$(browser_mode); then
     printf '  WRONG       %s; a dispatch that wants the browser refuses\n' "$bmode"; WARN=$((WARN+1)); bmode=''

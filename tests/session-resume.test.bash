@@ -343,6 +343,9 @@ ck_has '3 no watch: start one' "$C" 'Watch, now: none running, whatever the conv
 ck_has '3 handoff pointed at' "$C" 'reeve-2026-10-07-1200.md was written'
 ck_has '3 the digest' "$C" '[liege] liege prompt 34: please do thing 34'
 ck_has '3 the contract pointer' "$C" 'reeve-contract'
+# One-time setup owed (setup_pending): no browser chosen in this home yet.
+ck_has '3 setup incomplete carried' "$C" 'Setup incomplete: browser. Every reply carries a Complete setup item in Waiting on you, under General:'
+ck_has '3 and how to settle it' "$C" 'reeve-browser choose <name|path>, or choose default'
 ck_has '3 open items: labelled' "$C" 'Open from the last session (verbatim): the last reply before the reset, at 10:01Z'
 ck_has '3 open items: the last reply, verbatim' "$C" "$OPEN34"
 ck_has '3 open items: to be restated' "$C" 'Your first reply restates them as your own'
@@ -404,6 +407,12 @@ printf '%s %s 15\n' "$$" "$(date +%s)" > "$REEVE_HOME/state/.sentry.watch-old-si
 C=$(ctx_of "$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" 2>&1)")
 ck_has '3 a live watch: still running' "$C" 'Watch, now: still running'
 ck_not '3 a live watch: no second one' "$C" 'start bin/reeve-sentry'
+# A browser already chosen: no setup owed, so no setup line.
+setup3 home3dbrowser
+printf '/x/chosen\n' > "$REEVE_HOME/config/browser-chrome"
+C=$(ctx_of "$(hook SessionStart new-sid "$SCRATCH/new.jsonl" clear | "$START" 2>&1)")
+ck_has '3 a chosen browser: the take still says its piece' "$C" 'Reeve resume'
+ck_not '3 a chosen browser: no setup line' "$C" 'Setup incomplete'
 # Another reeve's handoff, newer, is not this one's.
 setup3 home3d2
 printf '# Handoff\n\n- **Reeve:** Bran\n' > "$REEVE_HOME/handoffs/lantern-2026-10-07-1300.md"

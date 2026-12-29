@@ -357,7 +357,10 @@ These blocks, in this order:
    Each label line sits on its own, with a blank line before and after it, so it renders as its
    own paragraph and the list under it keeps its start number. Never one flat list mixing
    projects, never a project left to be inferred from the item above. Numbering runs on across
-   the groups, so "Waiting 3" names one item.
+   the groups, so "Waiting 3" names one item. While the machine's one-time setup is incomplete
+   (`reeve-doctor` or the session-start context says `setup incomplete: browser`), a "Complete
+   setup" item under `General:` asks which browser to use, restated every reply until the liege
+   picks one (`reeve-browser choose <name>`) or says to keep the default (`choose default`).
 6. **Next action.** The one specific action and whose it is: a Waiting item by number, or your own
    next step when nothing waits.
 
@@ -615,7 +618,7 @@ fact per line, because you are the one reading it.
 | `bin/reeve-format-guard` | the Stop hook: sends a reeve reply missing Done this session or Next action back once. Never by hand |
 | `bin/reeve-watch-guard` | the Stop hook: sends a reeve back once when it ends a turn with its own errand in flight and no watch running. Never by hand |
 | `bin/reeve-session-end` / `-start` | the section 10 hooks. `-start --resume` only on the liege's resume |
-| `bin/reeve-browser` | the household's shared headless browser: `status`, `start`, `stop`. Dispatch starts it, the watch and caretaker restart it if it dies under a hand, teardown stops it, so rarely by hand |
+| `bin/reeve-browser` | the household's shared headless browser: `status`, `start`, `stop`, and `choose <name\|path>\|default` for the liege's pick, written for herald too. Dispatch starts it, the watch and caretaker restart it if it dies under a hand, teardown stops it, so rarely by hand |
 | `bin/reeve-trust --check <repo>` | will claude actually be able to start in this repository. `--roots` lists the liege's trusted roots |
 | `bin/reeve-backend` / `bin/reeve-harness` | the two plug axes. Mostly used by dispatch, not by you |
 

@@ -522,12 +522,23 @@ watch_now() {
 carry_name()    { sed -n 1p "$1" 2>/dev/null; }
 carry_errands() { sed -n '2,$p' "$1" 2>/dev/null | sed '/^$/,$d'; }
 
+# setup_line   the machine's one-time setup still owed (setup_pending), as the
+# reeve must carry it, or nothing when it is all settled.
+setup_line() {
+  local p i how=''
+  p=$(setup_pending | tr '\n' ' '); p=${p% }
+  [ -n "$p" ] || return 0
+  for i in $p; do how="$how $i: $("setup_how_$i")."; done
+  printf '%s\n' "Setup incomplete: $p. Every reply carries a Complete setup item in Waiting on you, under General:, until it is settled.$how"
+}
+
 # compose <head> <name> <errands> <open> <watch> <rest>   the context, the open
 # items right after the name so a cut from the end costs the digest first.
 compose() {
   [ -z "$1" ] || printf '%s\n' "$1"
   printf '%s\n' "If the reeve contract (AGENTS.md) is not in your context, run reeve-contract and read it first."
   printf '%s\n' "$2"
+  setup_line
   [ -z "$4" ] || printf '\n%s\n\n' "$4"
   [ -z "$3" ] || printf 'Errands:\n%s\n' "$3"
   printf '%s\n' "$5"

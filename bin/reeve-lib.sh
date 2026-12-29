@@ -3602,16 +3602,58 @@ browser_wanted() {
   grep -qF "\"mcp__$BROWSER_SERVER\"" "$REEVE_ROOT_D/offices/$1.settings.json" 2>/dev/null
 }
 
+# browser_candidates   the default browsers, in the order browser_check tries
+# them, one executable path a line: Microsoft Edge Dev, Microsoft Edge, Google
+# Chrome. On macOS each in /Applications, then ~/Applications; on Linux at the
+# vendors' own /opt paths. herald falls back in the same order, so the page a
+# person views and the one a hand checks come from the same browser.
+# REEVE_BROWSER_ROOT prefixes the system locations, for tests only.
+BROWSER_DEFAULTS='Microsoft Edge Dev|Microsoft Edge|Google Chrome'
+browser_candidates() {
+  local r=${REEVE_BROWSER_ROOT:-} n d IFS
+  case $(uname -s) in
+    Darwin)
+      IFS='|'
+      for n in $BROWSER_DEFAULTS; do
+        for d in "$r/Applications" "${HOME:-/nonexistent}/Applications"; do
+          printf '%s/%s.app/Contents/MacOS/%s\n' "$d" "$n" "$n"
+        done
+      done ;;
+    Linux)
+      printf '%s\n' "$r/opt/microsoft/msedge-dev/msedge" "$r/opt/microsoft/msedge/msedge" \
+        "$r/opt/google/chrome/chrome" ;;
+    *) return 1 ;;
+  esac
+}
+
+# browser_default   the first default browser present, or why there is none
+# (returns 1): the paths it tried, or the platform with no default.
+browser_default() {
+  local c tried=''
+  if ! tried=$(browser_candidates); then
+    printf 'no default browser locations on %s, so pick one: reeve-browser choose <path>\n' "$(uname -s)"
+    return 1
+  fi
+  while IFS= read -r c; do
+    [ -f "$c" ] && [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
+  done <<EOF
+$tried
+EOF
+  printf 'no Edge Dev, Edge or Chrome found; tried %s. install one, or pick another Chromium browser: reeve-browser choose <name|path>\n' \
+    "$(printf '%s\n' "$tried" | sed 's/$/,/' | tr '\n' ' ' | sed 's/, *$//')"
+  return 1
+}
+
 # browser_check   prints the Chrome the server will launch and returns 0, or
 # prints why there is no household browser on this machine and returns 1.
 #
-# chrome-devtools-mcp looks for stable Chrome in exactly one place per platform
-# and nowhere else, so that place is the default here too. config/browser-chrome
-# names any other Chrome or Chromium executable, one line, read whole rather
-# than through config_get, which strips the spaces a macOS app path is full of.
-# Any Chromium build works, a person's own browser included: the household's
-# instance is headless, on a profile of its own, and never attaches to a running
-# one. Chrome for Testing stays a valid option, not the recommendation.
+# config/browser-chrome, written by `reeve-browser choose`, names the browser:
+# one line, any Chrome or Chromium executable, read whole rather than through
+# config_get, which strips the spaces a macOS app path is full of. Without it,
+# the first of browser_candidates present. Any Chromium build works, a person's
+# own browser included: the household's instance is headless, on a profile of
+# its own, and never attaches to a running one. Chrome for Testing stays a valid
+# option, not the recommendation.
 browser_check() {
   local v major minor chrome f
   command -v node >/dev/null 2>&1 || { printf 'node is not on PATH\n'; return 1; }
@@ -3638,20 +3680,87 @@ browser_check() {
       return 1
     fi
   else
-    case $(uname -s) in
-      Darwin) chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' ;;
-      Linux)  chrome=/opt/google/chrome/chrome ;;
-      *)      printf 'no default Chrome location on %s, so set config/browser-chrome\n' \
-                "$(uname -s)"
-              return 1 ;;
-    esac
-    if [ ! -x "$chrome" ]; then
-      printf 'no Chrome at %s; install Google Chrome there, or set config/browser-chrome\n' \
-        "$chrome"
-      return 1
-    fi
+    chrome=$(browser_default) || { printf '%s\n' "$chrome"; return 1; }
   fi
   printf '%s\n' "$chrome"
+}
+
+# browser_app_name <executable>   the app a person knows it by: the X of a
+# macOS .../X.app/Contents/MacOS/..., else the executable's own name.
+browser_app_name() {
+  case $1 in
+    */*.app/Contents/MacOS/*) local a=${1%%.app/Contents/MacOS/*}; printf '%s\n' "${a##*/}" ;;
+    *) printf '%s\n' "${1##*/}" ;;
+  esac
+}
+
+# browser_not_chromium <name|path>   0 for a browser known not to be Chromium,
+# which chrome-devtools-mcp cannot drive: Safari and Firefox, by any spelling.
+browser_not_chromium() {
+  case $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') in
+    *safari*|*firefox*) return 0 ;;
+  esac
+  return 1
+}
+
+# browser_resolve <name|path>   the executable a pick names, or why not (rc 1).
+# A path (holding a /) is taken as is. A name is an app: a few short names
+# first (edge, edge dev, chrome, brave, chromium), then on macOS <name>.app in
+# /Applications or ~/Applications, on Linux the vendor path or PATH.
+browser_resolve() {
+  local want=$1 n r=${REEVE_BROWSER_ROOT:-} d c
+  case $want in
+    */*) if [ -f "$want" ] && [ -x "$want" ]; then printf '%s\n' "$want"; return 0; fi
+         printf '%s is not an executable file\n' "$want"; return 1 ;;
+  esac
+  n=${want%.app}
+  case $(uname -s) in
+    Darwin)
+      case $(printf '%s' "$n" | tr '[:upper:]' '[:lower:]') in
+        edge)               n='Microsoft Edge' ;;
+        'edge dev'|edge-dev) n='Microsoft Edge Dev' ;;
+        chrome)             n='Google Chrome' ;;
+        brave)              n='Brave Browser' ;;
+        chromium)           n='Chromium' ;;
+      esac
+      for d in "$r/Applications" "${HOME:-/nonexistent}/Applications"; do
+        c="$d/$n.app/Contents/MacOS/$n"
+        [ -f "$c" ] && [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
+      done
+      printf 'no %s.app with an executable in /Applications or ~/Applications\n' "$n"
+      return 1 ;;
+    Linux)
+      case $(printf '%s' "$n" | tr '[:upper:]' '[:lower:]') in
+        edge|'microsoft edge')                c="$r/opt/microsoft/msedge/msedge" ;;
+        'edge dev'|edge-dev|'microsoft edge dev') c="$r/opt/microsoft/msedge-dev/msedge" ;;
+        chrome|'google chrome')               c="$r/opt/google/chrome/chrome" ;;
+        *) c=$(command -v "$(printf '%s' "$n" | tr '[:upper:] ' '[:lower:]-')" 2>/dev/null) || c='' ;;
+      esac
+      [ -n "$c" ] && [ -f "$c" ] && [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
+      printf 'no executable found for %s\n' "$n"
+      return 1 ;;
+    *) printf 'no app names to resolve on %s, so pick by path\n' "$(uname -s)"; return 1 ;;
+  esac
+}
+
+# --- one-time setup ------------------------------------------------------------
+# What a fresh machine still has to settle with the liege, once. Each item is a
+# word in SETUP_ITEMS with a setup_done_<item> test and a setup_how_<item> line
+# saying how to settle it; a later one-time item joins by adding all three.
+# setup_pending prints the unsettled ones, one a line: reeve-doctor and the
+# session-start context say so, and the contract has the reeve carry a
+# "Complete setup" item in Waiting on you until it is empty.
+SETUP_ITEMS='browser'
+setup_done_browser() { [ -f "$(config_file browser-chrome)" ]; }
+setup_how_browser() {
+  local d
+  if d=$(browser_default 2>/dev/null); then d=$(browser_app_name "$d"); else d=''; fi
+  printf 'ask the liege which browser to use, then reeve-browser choose <name|path>, or choose default to keep %s\n' \
+    "${d:-the detected default (none found yet)}"
+}
+setup_pending() {
+  local i
+  for i in $SETUP_ITEMS; do "setup_done_$i" || printf '%s\n' "$i"; done
 }
 
 # browser_config_write <dest> <chrome>   the MCP configuration a hand is
