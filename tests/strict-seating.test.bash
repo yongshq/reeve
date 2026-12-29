@@ -811,11 +811,11 @@ printf '\n--- 14. a hall reeve whose pane moved holds the workspace it sits in n
 # Aldric had left. The seat is read live from the pane, as the reeve's group
 # is (backends/hall.sh ensure_group); unread, the variable stands.
 # A stateful hall: `pane get` answers from $PANES14, `<pane> <workspace>` per
-# line, its tab `<workspace>:t1`; `workspace get` and `workspace rename` from
-# $LABELS14, `<workspace> <label>`, for any workspace a pane is in; `tab list`
-# each workspace's one tab. So reeve-name labels the reeve's workspace and
-# records it as its group (`group.hall`). Only on $SOCK; every call logged.
-# Anything else refused.
+# line, its tab `<pane>:t`, one tab per pane; `workspace get` and `workspace
+# rename` from $LABELS14, `<workspace> <label>`, for any workspace a pane is
+# in; `tab list` one tab per pane of the workspace, listed in $PANES14 order.
+# So reeve-name labels the reeve's workspace and records it as its group
+# (`group.hall`). Only on $SOCK; every call logged. Anything else refused.
 LIVE="$SCRATCH/fakebin-live"; mkdir -p "$LIVE"
 PANES14="$SCRATCH/panes14"; LOG14="$SCRATCH/log14"; LABELS14="$SCRATCH/labels14"
 cat > "$LIVE/hall" <<'HALL'
@@ -827,7 +827,7 @@ case "$1 ${2:-}" in
     [ -n "${FAIL14:-}" ] && [ "$(cat "$FAIL14" 2>/dev/null)" = "$3" ] && exit 1
     w=$(awk -v p="$3" '$1 == p { print $2; exit }' "$PANES14" 2>/dev/null)
     [ -n "$w" ] || { printf '{"error":{"code":"pane_not_found"}}\n' >&2; exit 1; }
-    printf '{"result":{"pane":{"pane_id":"%s","tab_id":"%s:t1","workspace_id":"%s"}}}\n' "$3" "$w" "$w" ;;
+    printf '{"result":{"pane":{"pane_id":"%s","tab_id":"%s:t","workspace_id":"%s"}}}\n' "$3" "$3" "$w" ;;
   'workspace get')
     awk -v w="$3" '$2 == w { f = 1 } END { exit !f }' "$PANES14" 2>/dev/null || exit 1
     l=$(awk -v w="$3" '$1 == w { print $2 }' "$LABELS14" 2>/dev/null | tail -n 1)
@@ -835,7 +835,8 @@ case "$1 ${2:-}" in
   'workspace rename')
     printf '%s %s\n' "$3" "$4" >> "$LABELS14"; printf '{"result":{}}\n' ;;
   'tab list')
-    printf '{"result":{"tabs":[{"tab_id":"%s:t1"}]}}\n' "$4" ;;
+    t=$(awk -v w="$4" '$2 == w { printf "%s{\"tab_id\":\"%s:t\"}", (n++ ? "," : ""), $1 }' "$PANES14")
+    printf '{"result":{"tabs":[%s]}}\n' "$t" ;;
   *) exit 1 ;;
 esac
 HALL
