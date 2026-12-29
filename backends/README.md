@@ -143,10 +143,11 @@ live listed reeve of the same session. So the window needs the guard to fail ope
 read), a listing that does not show both reeves live (one quiet past session-stale without the
 gauge's statusLine `refreshInterval`, or not listed at all, with no errand in flight and not live),
 or a move on a hall without the guard. The seat order above stays the backstop; herdr has no such
-guard. The command whose read went unanswered goes by the recorded seat, as its last good read did: this session's record for the pane, else, after a `/clear`, the record of the
-session it replaced on that same pane and harness, so its own unread refuses a `/clear` or a resume
-only where a good read would too, as long as the pane moved no more than once since its last good
-read. Only with none recorded for the pane does it fall back to the variable. A pane
+guard. The command whose read went unanswered checks its own seat by the recorded one, as its last
+good read did: this session's record for the pane, else, after a `/clear`, the record of the session
+it replaced on that same pane and harness, so its own unread refuses a `/clear` or a resume only
+where a good read would too, as long as the pane moved no more than once since its last good read.
+Only with none recorded for the pane does it fall back to the variable. A pane
 moved into another reeve's workspace and never read there since is let through for that one
 command: neither value names where it now sits. The one
 exception is its hands: while a hand tab of its errands is still open in the workspace it left, its
