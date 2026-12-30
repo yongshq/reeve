@@ -22,7 +22,9 @@ SCRATCH=$(mktemp -d) && SCRATCH=$(cd -P "$SCRATCH" && pwd) \
   || { printf 'FAIL  could not make a scratch directory\n'; exit 1; }
 trap 'rm -rf "$SCRATCH"' EXIT
 export REEVE_HOME="$SCRATCH/reeve-home-test"
-mkdir -p "$REEVE_HOME/state"
+mkdir -p "$REEVE_HOME/state" "$REEVE_HOME/config"
+# One-time setup settled, so no setup line on the stderr this merges in.
+printf 'none\n' > "$REEVE_HOME/config/browser-choice"
 
 # A backend stub, so a live target answers without a terminal anywhere near it.
 mkdir -p "$SCRATCH/bin"

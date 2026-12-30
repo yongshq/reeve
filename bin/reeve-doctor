@@ -322,6 +322,11 @@ if chrome=$(browser_check); then
   printf '  offices     %s\n' "${offs:-none allow it}"
   printf '  network     the first hand fetches the package; later ones start from the\n'
   printf '              npx cache without asking the registry, so they work offline\n'
+elif browser_none_chosen && [ ! -f "$(config_file browser-chrome)" ]; then
+  # The liege's own decision, so nothing to warn about.
+  printf '  none        by choice (config/browser-choice); reeve-browser choose <name|path> picks one\n'
+  printf '  dispatch still works: hands that would look at a page report\n'
+  printf '  "not visually verified" instead.\n'
 else
   printf '  UNAVAILABLE %s\n' "$chrome"
   printf '  dispatch still works: hands that would look at a page report\n'

@@ -5,16 +5,24 @@
 #      ~/Applications on macOS, the vendors' /opt paths on Linux; a pick in
 #      config/browser-chrome wins; the refusal lists what it tried
 #   2. reeve-browser choose: a name, a short name, a path, default; Safari and
-#      Firefox refused for the hands, allowed for viewing with --workers;
-#      herald's config.json merged, kept whole when it is not JSON, and never
-#      written where herald is not installed
-#   3. setup_pending: browser until a pick is recorded, then nothing
+#      Firefox refused; nothing written outside config/browser-chrome (no
+#      viewing tool's settings); default with nothing detected records none
+#      (config/browser-choice), never a non-path in browser-chrome, and a later
+#      pick replaces it
+#   3. setup_pending: browser until a pick or none is recorded, then nothing
 #   4. reeve-doctor's browser section says setup is incomplete, and stops once
-#      it is not
+#      it is not; none by choice is reported as such, not as a warning
+#   5. the first reeve session on a new machine: the session-start hook says
+#      nothing to a startup with no trail, and the reeve-status listing
+#      section 10 has every reeve run carries the setup line on stderr
+#   6. choose while the shared browser runs: restarted on the pick when no
+#      errand uses it, left running when one does; a start on another browser
+#      than the last resets the profile
 #
 # Nothing here launches a browser: every app is an empty executable under a
 # scratch system root (REEVE_BROWSER_ROOT) and a scratch HOME, so the machine's
-# own browsers and the liege's real ~/.herald are never read or written.
+# own browsers are never read, and section 6's browser is a small python server
+# standing in for Chrome.
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf 'ok    %s\n' "$1"; }
@@ -117,8 +125,6 @@ choose "Microsoft Edge"
 eq  "2 by name: exit 0" "$RC" 0
 eq  "2 by name: the executable recorded" "$(picked)" "$edge"
 has "2 by name: says what it wrote" "$OUT" "workers   $edge (config/browser-chrome)"
-has "2 no herald: says so" "$OUT" "herald    not installed, nothing written"
-eq  "2 no herald: nothing made for it" "$([ -e "$HOME/.herald" ] && echo made)" ""
 
 choose chrome
 eq  "2 a short name: Google Chrome, from ~/Applications" "$(picked)" "$chrome"
@@ -139,64 +145,72 @@ choose default
 eq  "2 default: exit 0" "$RC" 0
 eq  "2 default: the detected one recorded, Edge Dev first" "$(picked)" "$dev"
 choose default --workers chrome
-eq  "2 default takes no --workers" "$RC" 1
+eq  "2 default takes nothing more" "$RC" 1
 
 rm -f "$REEVE_HOME/config/browser-chrome"
 for b in Safari Firefox "Firefox Developer Edition" "$SYSA/Firefox.app/Contents/MacOS/firefox"; do
   choose "$b"
-  eq  "2 $b alone: refused" "$RC" 1
-  has "2 $b alone: not Chromium, said plainly" "$OUT" "is not a Chromium browser, so the hands cannot drive it"
-  has "2 $b alone: and how to view in it" "$OUT" "--workers <a Chromium browser>"
+  eq  "2 $b: refused" "$RC" 1
+  has "2 $b: workers need a Chromium browser" "$OUT" "is not a Chromium browser, so the hands cannot drive it: workers need a Chromium browser"
+  has "2 $b: viewing belongs to the viewing tool" "$OUT" "A browser for viewing pages only belongs in the viewing tool's own setting"
 done
 eq  "2 refusals wrote nothing" "$(picked)" ""
-mkdir -p "$SYSA/Firefox.app"
-choose chrome --workers Safari
-eq  "2 --workers Safari: refused" "$RC" 1
-has "2 --workers Safari: said" "$OUT" "Safari is not a Chromium browser"
-choose Opera --workers chrome
-eq  "2 a viewing app that is not there: refused" "$RC" 1
+choose chrome --workers edge
+eq  "2 --workers is gone: refused" "$RC" 1
+has "2 --workers is gone: said" "$OUT" "unknown option '--workers'"
+choose chrome edge
+eq  "2 two browsers: refused" "$RC" 1
+choose
+eq  "2 nothing named: refused" "$RC" 1
+eq  "2 and nothing written" "$(picked)" ""
 
-# Herald installed: its own home directory.
-mkdir -p "$HOME/.herald"
-printf '{\n  "theme": "dark",\n  "port": 4100\n}\n' > "$HOME/.herald/config.json"
-choose Firefox --workers chrome
-eq  "2 Firefox to view, Chrome for the hands: exit 0" "$RC" 0
-eq  "2 the hands get the Chromium one" "$(picked)" "$chrome"
-has "2 herald gets the viewing one" "$OUT" "herald    Firefox ($HOME/.herald/config.json, \"browser\")"
-if command -v python3 >/dev/null 2>&1; then
-  got=$(python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(c["browser"], c["theme"], c["port"])' "$HOME/.herald/config.json")
-  eq "2 herald's other keys kept" "$got" "Firefox dark 4100"
-  choose edge
-  got=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["browser"])' "$HOME/.herald/config.json")
-  eq "2 a Chromium pick: herald gets the same app" "$got" "Microsoft Edge"
+# Nothing outside config/: no viewing tool's settings are written.
+mkdir -p "$HOME/.herald" "$HOME/.claude/skills/herald"
+printf '{"browser": "Safari"}\n' > "$HOME/.herald/config.json"
+cp "$HOME/.herald/config.json" "$SCRATCH/before.json"
+choose edge
+eq  "2 a viewing tool's config left byte for byte" "$(cmp -s "$SCRATCH/before.json" "$HOME/.herald/config.json" && echo same)" same
+nas "2 and not mentioned" "$OUT" "herald"
+eq  "2 only the pick written" "$(ls "$REEVE_HOME/config")" "browser-chrome"
+rm -rf "$HOME/.herald" "$HOME/.claude"
 
-  printf '{"theme": "dark",,}\n' > "$HOME/.herald/config.json"
-  cp "$HOME/.herald/config.json" "$SCRATCH/before.json"
-  choose chrome
-  eq  "2 herald's config not JSON: exit 1" "$RC" 1
-  has "2 and says so" "$OUT" "herald    not written: $HOME/.herald/config.json is not valid JSON"
-  eq  "2 and leaves it byte for byte" "$(cmp -s "$SCRATCH/before.json" "$HOME/.herald/config.json" && echo same)" same
-  eq  "2 the reeve half still written" "$(picked)" "$chrome"
-  printf '["a list"]\n' > "$HOME/.herald/config.json"
-  choose chrome
-  has "2 herald's config not an object: refused too" "$OUT" "holds no JSON object"
-
-  # HERALD_HOME names herald's home instead.
-  rm -rf "$HOME/.herald"
-  mkdir -p "$SCRATCH/hh"
-  OUT=$(HERALD_HOME="$SCRATCH/hh" "$ROOT/bin/reeve-browser" choose edge 2>&1)
-  has "2 HERALD_HOME: written there" "$OUT" "herald    Microsoft Edge ($SCRATCH/hh/config.json"
-  eq  "2 HERALD_HOME: ~/.herald left alone" "$([ -e "$HOME/.herald" ] && echo made)" ""
-
-  # Herald as a skill only: its home made for it.
-  mkdir -p "$HOME/.claude/skills/herald"
-  choose edge
-  eq  "2 herald as a skill: config.json made" \
-      "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])))' "$HOME/.herald/config.json")" \
-      "{'browser': 'Microsoft Edge'}"
-else
-  ok "2 herald merge (skipped: no python3 on this machine)"
-fi
+# default with nothing detected: no household browser, by choice.
+saved=$(picked)
+rm -rf "$SYSA" "$USRA"
+rm -f "$REEVE_HOME/config/browser-chrome"
+OUT=$("$ROOT/bin/reeve-browser" status 2>&1)
+has "2 nothing detected: setup offers default as no browser" "$OUT" "or choose default for no browser for workers (none detected"
+nas "2 nothing detected: never offers to keep a default it lacks" "$OUT" "to keep"
+choose default
+eq  "2 default, nothing detected: exit 0" "$RC" 0
+eq  "2 default, nothing detected: no path recorded" "$(picked)" ""
+eq  "2 default, nothing detected: browser-chrome absent" "$([ -e "$REEVE_HOME/config/browser-chrome" ] && echo there)" ""
+eq  "2 default, nothing detected: none recorded" "$(cat "$REEVE_HOME/config/browser-choice" 2>/dev/null)" none
+has "2 and says so" "$OUT" "workers   none, by choice (config/browser-choice)"
+eq  "2 none: setup settled" "$(lib setup_pending)" ""
+check
+eq  "2 none: browser_check refuses" "$RC" 1
+has "2 none: by choice" "$OUT" "by choice, config/browser-choice says none"
+OUT=$("$ROOT/bin/reeve-browser" status 2>&1)
+has "2 none: status choice line" "$OUT" "choice    none, by choice (config/browser-choice)"
+has "2 none: status browser line" "$OUT" "browser   none: by choice"
+# A browser installed later is not taken without a pick.
+edge=$(app "$SYSA" "Microsoft Edge")
+check
+eq  "2 none stands with a browser installed later" "$RC" 1
+choose edge
+eq  "2 a later pick: recorded" "$(picked)" "$edge"
+eq  "2 a later pick: none marker gone" "$([ -e "$REEVE_HOME/config/browser-choice" ] && echo there)" ""
+# And default with one detected replaces none too.
+printf 'none\n' > "$REEVE_HOME/config/browser-choice"; rm -f "$REEVE_HOME/config/browser-chrome"
+choose default
+eq  "2 default with one detected: recorded" "$(picked)" "$edge"
+eq  "2 default with one detected: none marker gone" "$([ -e "$REEVE_HOME/config/browser-choice" ] && echo there)" ""
+rm -rf "$SYSA"
+dev=$(app "$USRA" "Microsoft Edge Dev")
+edge=$(app "$SYSA" "Microsoft Edge")
+chrome=$(app "$USRA" "Google Chrome")
+printf '%s\n' "$saved" > "$REEVE_HOME/config/browser-chrome"
 
 OUT=$("$ROOT/bin/reeve-browser" status 2>&1)
 has "2 status: a pick recorded" "$OUT" "choice    recorded in config/browser-chrome"
@@ -228,6 +242,108 @@ printf '%s\n' "$edge" > "$REEVE_HOME/config/browser-chrome"
 OUT=$(doctor)
 nas "4 doctor: a pick recorded, no setup line" "$OUT" "setup incomplete"
 has "4 doctor: the pick used" "$OUT" "chrome      $edge"
+rm -f "$REEVE_HOME/config/browser-chrome"; printf 'none\n' > "$REEVE_HOME/config/browser-choice"
+OUT=$(doctor)
+nas "4 doctor: none by choice, no setup line" "$OUT" "setup incomplete"
+has "4 doctor: none by choice, said" "$OUT" "none        by choice (config/browser-choice)"
+nas "4 doctor: none by choice is no warning" "$OUT" "UNAVAILABLE"
+rm -f "$REEVE_HOME/config/browser-choice"
+
+# --- 5. the first reeve session on a new machine --------------------------------
+# A fresh home, no trail, the hook's startup: the hook says nothing (it cannot
+# tell a reeve's first session from any other), and the listing section 10 has
+# every reeve run at start says what setup is owed.
+unset CLAUDE_CODE_SESSION_ID REEVE_HAND REEVE_NAME \
+  HERDR_ENV HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_TAB_ID HERDR_WORKSPACE_ID \
+  REEVE_BACKEND HALL_ENV HALL_PANE_ID HALL_SOCKET_PATH HALL_TAB_ID HALL_WORKSPACE_ID HALL_BIN_PATH \
+  HALL_SESSION HALL_CLIENT_SOCKET_PATH REEVE_HALL_BIN REEVE_HALL_SOCKET REEVE_HALL_SESSION
+NEWHOME="$SCRATCH/newhome"; mkdir -p "$NEWHOME"
+hookin=$(printf '{"session_id": "first-sid", "transcript_path": "%s/t.jsonl", "cwd": "%s", "hook_event_name": "SessionStart", "source": "startup"}' "$SCRATCH" "$ROOT")
+OUT=$(printf '%s' "$hookin" | REEVE_HOME="$NEWHOME" "$ROOT/bin/reeve-session-start" 2>&1)
+eq  "5 startup, no trail: the hook says nothing" "$OUT" ""
+eq  "5 fresh home: setup pending" "$(REEVE_HOME="$NEWHOME" lib setup_pending)" browser
+for l in --all "" --orphans; do
+  ERR=$(REEVE_HOME="$NEWHOME" REEVE_SESSION=first-sid "$ROOT/bin/reeve-status" $l 2>&1 >/dev/null)
+  has "5 reeve-status ${l:-bare}: the setup line on stderr" "$ERR" "reeve: Setup incomplete: browser. Every reply carries a Complete setup item in Waiting on you, under General:"
+  has "5 reeve-status ${l:-bare}: and how to settle it" "$ERR" "reeve-browser choose <name|path>, or choose default"
+done
+STD=$(REEVE_HOME="$NEWHOME" REEVE_SESSION=first-sid "$ROOT/bin/reeve-status" --all 2>/dev/null)
+nas "5 never on stdout, where a filter would eat it" "$STD" "Setup incomplete"
+ERR=$(REEVE_HOME="$NEWHOME" REEVE_SESSION=first-sid "$ROOT/bin/reeve-status" --all --no-wake 2>&1 >/dev/null)
+nas "5 --no-wake: a script's listing says nothing of it" "$ERR" "Setup incomplete"
+mkdir -p "$NEWHOME/config"; printf 'none\n' > "$NEWHOME/config/browser-choice"
+ERR=$(REEVE_HOME="$NEWHOME" REEVE_SESSION=first-sid "$ROOT/bin/reeve-status" --all 2>&1 >/dev/null)
+nas "5 settled: the listing stops saying it" "$ERR" "Setup incomplete"
+
+# --- 6. choose while the shared browser runs ------------------------------------
+if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1 \
+   || { ! command -v lsof >/dev/null 2>&1 && ! command -v ss >/dev/null 2>&1; }; then
+  ok "6 restart on choose (skipped: needs python3, curl, and lsof or ss)"
+else
+  # Two stand-in browsers: a python server answering /json/version, exec'd so it
+  # keeps the pid it was started with, as Chrome does.
+  cat > "$SCRATCH/devtools.py" <<'PY'
+import http.server, json, sys
+port = next(int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--remote-debugging-port="))
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"Browser": "Fake/1",
+                           "webSocketDebuggerUrl": "ws://127.0.0.1:%d/devtools/browser/x" % port}).encode()
+        self.send_response(200); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+  fake_a="$SCRATCH/fakes/a/chrome"; fake_b="$SCRATCH/fakes/b/chrome"
+  for f in "$fake_a" "$fake_b"; do
+    mkdir -p "$(dirname "$f")"
+    printf '#!/bin/sh\nexec python3 "%s" "$@"\n' "$SCRATCH/devtools.py" > "$f"; chmod +x "$f"
+  done
+  SB="$SCRATCH/sb"; mkdir -p "$SB/config" "$SB/state"
+  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+  printf '%s\n' "$port" > "$SB/config/browser-port"
+  bpid() { cat "$SB/state/browser/pid" 2>/dev/null; }
+  trap 'REEVE_HOME="$SB" "$ROOT/bin/reeve-browser" stop >/dev/null 2>&1; rm -rf "${SCRATCH:?}"' EXIT
+  REEVE_HOME="$SB" lib browser_shared_ensure "$fake_a" >/dev/null
+  pa=$(bpid)
+  [ -n "$pa" ] && ok "6 the shared browser runs on the first" || bad "6 the shared browser runs on the first"
+  mkdir -p "$SB/state/browser/profile/Kept"
+  OUT=$(REEVE_HOME="$SB" "$ROOT/bin/reeve-browser" choose "$fake_a" 2>&1)
+  has "6 the same browser picked: left alone" "$OUT" "shared    already running it"
+  eq  "6 and not restarted" "$(bpid)" "$pa"
+
+  # Used by an errand: left running, the switch at its next start.
+  printf 'browserMode=shared\nbrowserHeld=%s\n' "$$" > "$SB/state/user1.meta"
+  OUT=$(REEVE_HOME="$SB" "$ROOT/bin/reeve-browser" choose "$fake_b" 2>&1); RC=$?
+  eq  "6 in use: exit 0" "$RC" 0
+  has "6 in use: said, naming the errand" "$OUT" "shared    still running $fake_a for user1: the switch takes effect at its next start"
+  eq  "6 in use: not restarted" "$(bpid)" "$pa"
+  eq  "6 in use: the pick recorded all the same" "$(cat "$SB/config/browser-chrome")" "$fake_b"
+
+  # No errand on it: restarted on the pick, on a fresh profile.
+  rm -f "$SB/state/user1.meta"
+  printf '%s\n' "$fake_a" > "$SB/config/browser-chrome"
+  OUT=$(REEVE_HOME="$SB" "$ROOT/bin/reeve-browser" choose "$fake_b" 2>&1); RC=$?
+  eq  "6 unused: exit 0" "$RC" 0
+  has "6 unused: restarted on the pick" "$OUT" "shared    restarted on the pick at http://127.0.0.1:$port"
+  pb=$(bpid)
+  [ -n "$pb" ] && [ "$pb" != "$pa" ] && ok "6 as a new process" || bad "6 as a new process" "$pa $pb"
+  if kill -0 "$pa" 2>/dev/null; then bad "6 the old one stopped"; else ok "6 the old one stopped"; fi
+  has "6 running the pick" "$(ps -ww -o command= -p "$pb")" "--user-data-dir=$SB/state/browser/profile"
+  eq  "6 recorded as the last start" "$(cat "$SB/state/browser/chrome")" "$fake_b"
+  eq  "6 another browser: the profile reset" "$([ -e "$SB/state/browser/profile/Kept" ] && echo kept)" ""
+
+  # The same browser again after it stopped: its profile kept, only Default/ emptied.
+  mkdir -p "$SB/state/browser/profile/Kept"
+  REEVE_HOME="$SB" "$ROOT/bin/reeve-browser" stop >/dev/null 2>&1
+  REEVE_HOME="$SB" lib browser_shared_ensure "$fake_b" >/dev/null
+  eq  "6 the same browser: the profile kept" "$([ -e "$SB/state/browser/profile/Kept" ] && echo kept)" kept
+
+  # None picked with nobody on it: stopped.
+  pc=$(bpid)
+  OUT=$(REEVE_HOME="$SB" REEVE_BROWSER_ROOT="$SCRATCH/empty" HOME="$SCRATCH/empty" "$ROOT/bin/reeve-browser" choose default 2>&1)
+  has "6 none: the running one stopped" "$OUT" "shared    stopped: no household browser now"
+  if kill -0 "$pc" 2>/dev/null; then bad "6 none: no process left"; else ok "6 none: no process left"; fi
+fi
 
 printf '\npassed=%s failed=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

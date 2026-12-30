@@ -9,19 +9,21 @@
 #                          and keep it stopped until the next start or dispatch
 #   reeve-browser choose <name|path>
 #   reeve-browser choose default
-#   reeve-browser choose <viewing> --workers <name|path>
-#                          the liege's pick, once per machine: writes
-#                          config/browser-chrome, and herald's "browser" when
-#                          herald is installed. default keeps the detected one
-#                          (Edge Dev, Edge, Chrome, the first present). A
-#                          non-Chromium pick (Safari, Firefox) is for viewing
-#                          only and needs --workers naming a Chromium one,
-#                          which is what the hands use
+#                          the liege's pick, once per machine, written to
+#                          config/browser-chrome: one line, the executable's
+#                          absolute path, which other tools may read. default
+#                          keeps the detected one (Edge Dev, Edge, Chrome, the
+#                          first present), or with none detected records no
+#                          household browser (config/browser-choice: none).
+#                          Safari and Firefox are refused: the hands need a
+#                          Chromium browser. A running shared browser with no
+#                          errand on it is restarted on the pick; one in use
+#                          switches at its next start
 #
-# Which browser: config/browser-chrome when chosen, else the first of Microsoft
-# Edge Dev, Microsoft Edge, Google Chrome present (browser_candidates). Until a
-# choice is recorded the machine's setup is incomplete (setup_pending), and the
-# reeve asks the liege in every reply.
+# Which browser: config/browser-chrome when chosen, none when the liege chose
+# none, else the first of Microsoft Edge Dev, Microsoft Edge, Google Chrome
+# present (browser_candidates). Until a choice is recorded the machine's setup
+# is incomplete (setup_pending), and the reeve asks the liege in every reply.
 #
 # You rarely run this. bin/reeve-dispatch starts it on demand for a hand whose
 # office uses the browser, bin/reeve-teardown stops it once no errand that
@@ -39,115 +41,77 @@
 
 case ${1:-} in -h|--help) print_help "$0"; exit 0 ;; esac
 
-USAGE='usage: reeve-browser status|start|stop, or reeve-browser choose <name|path>|default [--workers <name|path>]'
+USAGE='usage: reeve-browser status|start|stop, or reeve-browser choose <name|path>|default'
 cmd=${1:-status}
 [ "$cmd" = choose ] || [ $# -le 1 ] || die "$USAGE"
 
-# herald_home   herald's own home, when herald is installed on this machine: a
-# $HERALD_HOME or ~/.herald directory, or herald as a skill. Else rc 1.
-herald_home() {
-  local h=${HERALD_HOME:-${HOME:-/nonexistent}/.herald}
-  if [ -d "$h" ] || [ -d "${HOME:-/nonexistent}/.claude/skills/herald" ]; then
-    printf '%s\n' "$h"; return 0
+# pick_write <name> <value>   config/<name> holds <value>, written whole or not
+# at all, so a reader never sees half a line.
+pick_write() {
+  local f tmp
+  f=$(config_file "$1")
+  mkdir -p "$(dirname "$f")" || die "could not create $(dirname "$f")"
+  tmp="$f.$$"
+  { printf '%s\n' "$2" > "$tmp" && mv -f "$tmp" "$f"; } || { rm -f "$tmp"; die "could not write $f"; }
+}
+
+# choose_shared <exe>   the shared browser after a pick (<exe> empty for none).
+# Running on another browser with no errand using it: restarted on the pick
+# now, or stopped for none. Used by an errand: left to serve it, and the pick
+# takes effect at its next start. Not running: nothing to do.
+choose_shared() {
+  local exe=$1 lock users url was
+  browser_shared_pid >/dev/null || return 0
+  was=$(sed -n 1p "$(browser_dir)/chrome" 2>/dev/null)
+  if [ -n "$exe" ] && [ "$was" = "$exe" ]; then
+    printf 'shared    already running it\n'; return 0
   fi
-  return 1
-}
-
-# herald_set_browser <home> <app>   merge "browser": <app> into <home>/config.json,
-# every other key kept. Refuses, leaving the file as it was, when what is there
-# is not a JSON object.
-herald_set_browser() {
-  command -v python3 >/dev/null 2>&1 || { printf 'python3 is not on PATH\n'; return 1; }
-  python3 - "$1" "$2" <<'PY'
-import json, os, sys, tempfile
-home, app = sys.argv[1], sys.argv[2]
-path = os.path.join(home, "config.json")
-cfg = {}
-if os.path.exists(path):
-    try:
-        with open(path) as f:
-            cfg = json.load(f)
-    except (ValueError, OSError) as e:
-        print("%s is not valid JSON (%s), so it was left untouched" % (path, e))
-        sys.exit(1)
-    if not isinstance(cfg, dict):
-        print("%s holds no JSON object, so it was left untouched" % path)
-        sys.exit(1)
-cfg["browser"] = app
-os.makedirs(home, exist_ok=True)
-fd, tmp = tempfile.mkstemp(dir=home, prefix=".config.json.")
-with os.fdopen(fd, "w") as f:
-    json.dump(cfg, f, indent=2)
-    f.write("\n")
-os.replace(tmp, path)
-PY
-}
-
-# view_app <name>   a viewing-only browser (one the hands cannot drive) exists
-# as an app: <name>.app on macOS, a command elsewhere.
-view_app() {
-  local n=${1%.app} r=${REEVE_BROWSER_ROOT:-} d
-  case $(uname -s) in
-    Darwin)
-      for d in "$r/Applications" "${HOME:-/nonexistent}/Applications" "$r/System/Applications"; do
-        [ -d "$d/$n.app" ] && { printf '%s\n' "$n"; return 0; }
-      done ;;
-    *) command -v "$(printf '%s' "$n" | tr '[:upper:] ' '[:lower:]-')" >/dev/null 2>&1 \
-         && { printf '%s\n' "$n"; return 0; } ;;
-  esac
-  return 1
+  lock=$(lock_acquire browser 30 30) \
+    || { printf 'shared    running, and the browser lock is held: the switch takes effect at its next start\n'; return 0; }
+  users=$(browser_shared_users | tr '\n' ' ')
+  if [ -n "$users" ]; then
+    lock_release "$lock"
+    printf 'shared    still running %s for %s: the switch takes effect at its next start\n' \
+      "${was:-the previous browser}" "${users% }"
+    return 0
+  fi
+  browser_shared_stop_locked
+  lock_release "$lock"
+  if [ -z "$exe" ]; then
+    printf 'shared    stopped: no household browser now\n'
+  elif url=$(browser_shared_ensure "$exe"); then
+    printf 'shared    restarted on the pick at %s\n' "$url"
+  else
+    printf 'shared    stopped, and would not start on the pick: %s\n' "$url"
+    return 1
+  fi
 }
 
 choose() {
-  local view='' workers='' exe app f tmp rc=0 hh msg
+  local want exe
   shift
-  while [ $# -gt 0 ]; do
-    case $1 in
-      --workers) [ $# -ge 2 ] || die "--workers needs a browser. $USAGE"; workers=$2; shift 2 ;;
-      --workers=*) workers=${1#--workers=}; shift ;;
-      -*) die "unknown option '$1'. $USAGE" ;;
-      *) [ -z "$view" ] || die "one browser to view in, and --workers for the hands. $USAGE"
-         view=$1; shift ;;
-    esac
-  done
-  [ -n "$view" ] || die "$USAGE"
-
-  # What herald opens pages in (app), and what the hands drive (exe).
-  if [ "$view" = default ]; then
-    [ -z "$workers" ] || die "choose default takes no --workers: it keeps the detected browser for both"
-    exe=$(browser_default) || die "nothing to keep: $exe"
-    app=$(browser_app_name "$exe")
-  elif browser_not_chromium "$view"; then
-    [ -n "$workers" ] || die "$view is not a Chromium browser, so the hands cannot drive it (they need Edge, Chrome, Brave or similar). herald can still open your pages in it: reeve-browser choose '$view' --workers <a Chromium browser>"
-    app=$(view_app "$view") || die "no $view app found on this machine"
+  for want in "$@"; do case $want in -*) die "unknown option '$want'. $USAGE" ;; esac; done
+  [ $# -eq 1 ] && [ -n "$1" ] || die "$USAGE"
+  want=$1
+  if [ "$want" = default ]; then
+    exe=$(browser_default) || exe=''
+  elif browser_not_chromium "$want"; then
+    die "$want is not a Chromium browser, so the hands cannot drive it: workers need a Chromium browser (Edge, Chrome, Brave or similar). A browser for viewing pages only belongs in the viewing tool's own setting"
   else
-    exe=$(browser_resolve "$view") || die "$exe"
-    app=$(browser_app_name "$exe")
+    exe=$(browser_resolve "$want") || die "$exe"
   fi
-  if [ -n "$workers" ]; then
-    browser_not_chromium "$workers" \
-      && die "$workers is not a Chromium browser, so the hands cannot drive it: name Edge, Chrome, Brave or similar for --workers"
-    exe=$(browser_resolve "$workers") || die "$exe"
-  fi
-  case $exe in /*) ;; *) exe="$(cd "$(dirname "$exe")" && pwd)/$(basename "$exe")" ;; esac
-
-  f=$(config_file browser-chrome)
-  mkdir -p "$(dirname "$f")" || die "could not create $(dirname "$f")"
-  tmp="$f.$$"
-  { printf '%s\n' "$exe" > "$tmp" && mv -f "$tmp" "$f"; } || { rm -f "$tmp"; die "could not write $f"; }
-  printf 'workers   %s (config/browser-chrome)\n' "$exe"
-
-  if hh=$(herald_home); then
-    if msg=$(herald_set_browser "$hh" "$app"); then
-      printf 'herald    %s (%s/config.json, "browser")\n' "$app" "$hh"
-    else
-      printf 'herald    not written: %s\n' "$msg"
-      rc=1
-    fi
+  if [ -n "$exe" ]; then
+    case $exe in /*) ;; *) exe="$(cd "$(dirname "$exe")" && pwd)/$(basename "$exe")" ;; esac
+    pick_write browser-chrome "$exe"
+    rm -f "$(config_file browser-choice)"
+    printf 'workers   %s (config/browser-chrome)\n' "$exe"
   else
-    printf 'herald    not installed, nothing written\n'
+    # Nothing to keep: the liege's "keep the default" is no household browser.
+    pick_write browser-choice none
+    rm -f "$(config_file browser-chrome)"
+    printf 'workers   none, by choice (config/browser-choice): no Edge Dev, Edge or Chrome found, so hands report not visually verified; reeve-browser choose <name|path> picks one later\n'
   fi
-  return "$rc"
+  choose_shared "$exe"
 }
 
 case $cmd in
@@ -157,6 +121,8 @@ case $cmd in
     printf 'mode      %s\n' "$mode"
     if [ -f "$(config_file browser-chrome)" ]; then
       printf 'choice    recorded in config/browser-chrome\n'
+    elif browser_none_chosen; then
+      printf 'choice    none, by choice (config/browser-choice)\n'
     else
       printf 'choice    none recorded: setup incomplete; %s\n' "$(setup_how_browser)"
     fi

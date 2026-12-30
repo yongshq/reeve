@@ -38,6 +38,9 @@
 # accord, and a reeve that dispatched and then sat idle does the second long
 # before the first.
 #
+# Any one-time setup the machine still owes (setup_line) is said there too, on
+# every such listing until it is settled.
+#
 # That delivery is for a reeve reading its own errands, so anything that runs this
 # to answer some OTHER question passes --no-wake. Without it a wake is consumed
 # by a script that had no way to report it: bin/reeve-handoff drained the whole
@@ -470,6 +473,12 @@ if [ "$all" = yes ] || [ -z "$id" ]; then
     # An unwritable spool used to be indistinguishable from an empty one, so a
     # listing showed no notifications and said nothing about why.
     [ "$wrc" = 2 ] && warn "a pending notification cannot be delivered, check $(wake_dir "$(reeve_session)")"
+    # One-time setup the machine still owes (setup_line), on stderr with the
+    # notifications and for the same reason. AGENTS.md section 10 has every
+    # reeve list its errands at start, so this is how the first reeve on a new
+    # machine learns it: the session-start hook says nothing to a session with no
+    # trail, and a hook cannot tell a reeve's first session from any other.
+    setup=$(setup_line); [ -z "$setup" ] || warn "$setup"
   fi
   rows=$(listed_rows)
   if [ -z "$rows" ]; then

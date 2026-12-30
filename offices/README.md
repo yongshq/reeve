@@ -132,11 +132,13 @@ The browser is optional. `bin/reeve-doctor` reports whether this machine has it:
 on PATH, and a Chromium browser the server can launch. That browser is whatever
 `$REEVE_HOME/config/browser-chrome` names, one line holding an executable's absolute path, else the
 first present of Microsoft Edge Dev, Microsoft Edge and Google Chrome (on macOS in `/Applications`,
-then `~/Applications`; on Linux at the vendors' `/opt` paths), the same order herald uses. The liege
-picks once per machine with `bin/reeve-browser choose <name|path>`, or `choose default` to keep the
-detected one; either writes `config/browser-chrome`, and herald's `"browser"` in its `config.json`
-when herald is installed. Safari or Firefox can be herald's viewing browser only, with `--workers`
-naming the Chromium one the hands use. Until a pick is recorded, `bin/reeve-doctor` and the
+then `~/Applications`; on Linux at the vendors' `/opt` paths). The liege picks once per machine
+with `bin/reeve-browser choose <name|path>`, or `choose default` to keep the detected one, which
+writes `config/browser-chrome`. That file is the household's one record of the pick, present only
+while a browser is picked and always an absolute executable path, so other tools may read it.
+`choose default` with nothing detected records no household browser instead
+(`config/browser-choice`: `none`). Safari and Firefox are refused: the hands need a Chromium
+browser. Until either is recorded, `bin/reeve-doctor`, a `bin/reeve-status` listing and the
 session-start context say `setup incomplete: browser`. Any Chromium build works, a person's own
 browser included, because the household's instance is headless, on a profile of its own, and never
 attaches to a running one. Chrome for Testing (`npx @puppeteer/browsers install chrome@stable

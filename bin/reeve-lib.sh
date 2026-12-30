@@ -3649,11 +3649,14 @@ EOF
 #
 # config/browser-chrome, written by `reeve-browser choose`, names the browser:
 # one line, any Chrome or Chromium executable, read whole rather than through
-# config_get, which strips the spaces a macOS app path is full of. Without it,
-# the first of browser_candidates present. Any Chromium build works, a person's
-# own browser included: the household's instance is headless, on a profile of
-# its own, and never attaches to a running one. Chrome for Testing stays a valid
-# option, not the recommendation.
+# config_get, which strips the spaces a macOS app path is full of. It is the
+# household's one record of the liege's pick, and other tools may read it, so it
+# only ever holds an absolute executable path, and only while a browser is
+# picked. Without it, none when the liege chose no household browser
+# (browser_none_chosen), else the first of browser_candidates present. Any
+# Chromium build works, a person's own browser included: the household's
+# instance is headless, on a profile of its own, and never attaches to a running
+# one. Chrome for Testing stays a valid option, not the recommendation.
 browser_check() {
   local v major minor chrome f
   command -v node >/dev/null 2>&1 || { printf 'node is not on PATH\n'; return 1; }
@@ -3679,11 +3682,20 @@ browser_check() {
         "${chrome:-nothing}"
       return 1
     fi
+  elif browser_none_chosen; then
+    printf 'by choice, config/browser-choice says none; reeve-browser choose <name|path> picks one\n'
+    return 1
   else
     chrome=$(browser_default) || { printf '%s\n' "$chrome"; return 1; }
   fi
   printf '%s\n' "$chrome"
 }
+
+# browser_none_chosen   0 when the liege chose no household browser:
+# `reeve-browser choose default` on a machine with no default to keep writes
+# `none` into config/browser-choice, a marker of its own so config/browser-chrome
+# never holds anything but a path. A later pick of a browser removes it.
+browser_none_chosen() { [ "$(config_get browser-choice '')" = none ]; }
 
 # browser_app_name <executable>   the app a person knows it by: the X of a
 # macOS .../X.app/Contents/MacOS/..., else the executable's own name.
@@ -3747,20 +3759,34 @@ browser_resolve() {
 # What a fresh machine still has to settle with the liege, once. Each item is a
 # word in SETUP_ITEMS with a setup_done_<item> test and a setup_how_<item> line
 # saying how to settle it; a later one-time item joins by adding all three.
-# setup_pending prints the unsettled ones, one a line: reeve-doctor and the
-# session-start context say so, and the contract has the reeve carry a
-# "Complete setup" item in Waiting on you until it is empty.
+# setup_pending prints the unsettled ones, one a line: reeve-doctor, a
+# reeve-status listing and the session-start context say so (setup_line), and
+# the contract has the reeve carry a "Complete setup" item in Waiting on you
+# until it is empty.
 SETUP_ITEMS='browser'
-setup_done_browser() { [ -f "$(config_file browser-chrome)" ]; }
+setup_done_browser() { [ -f "$(config_file browser-chrome)" ] || browser_none_chosen; }
 setup_how_browser() {
   local d
-  if d=$(browser_default 2>/dev/null); then d=$(browser_app_name "$d"); else d=''; fi
-  printf 'ask the liege which browser to use, then reeve-browser choose <name|path>, or choose default to keep %s\n' \
-    "${d:-the detected default (none found yet)}"
+  if d=$(browser_default 2>/dev/null); then
+    printf 'ask the liege which browser to use, then reeve-browser choose <name|path>, or choose default to keep %s\n' \
+      "$(browser_app_name "$d")"
+  else
+    printf 'ask the liege which browser to use, then reeve-browser choose <name|path>, or choose default for no browser for workers (none detected: hands report not visually verified)\n'
+  fi
 }
 setup_pending() {
   local i
   for i in $SETUP_ITEMS; do "setup_done_$i" || printf '%s\n' "$i"; done
+}
+
+# setup_line   the machine's one-time setup still owed (setup_pending), as the
+# reeve must carry it, or nothing when it is all settled.
+setup_line() {
+  local p i how=''
+  p=$(setup_pending | tr '\n' ' '); p=${p% }
+  [ -n "$p" ] || return 0
+  for i in $p; do how="$how $i: $("setup_how_$i")."; done
+  printf '%s\n' "Setup incomplete: $p. Every reply carries a Complete setup item in Waiting on you, under General:, until it is settled.$how"
 }
 
 # browser_config_write <dest> <chrome>   the MCP configuration a hand is
@@ -3914,6 +3940,11 @@ browser_shared_alive() {
 # Only once the port is proven free, so nothing is pulled from under a Chrome
 # still serving there. Any start also lifts a stop by hand
 # (browser_shared_tend).
+#
+# A start on another browser than the last one (state/browser/chrome, after
+# `reeve-browser choose` switched it) resets the whole profile instead: one
+# browser's profile is never handed to another, at the cost of that one start
+# restarting the Dock.
 browser_shared_ensure() {
   local chrome=$1 port url lock dir prof pid n rc=0
   command -v curl >/dev/null 2>&1 || { printf 'curl is not on PATH\n'; return 1; }
@@ -3931,6 +3962,11 @@ browser_shared_ensure() {
     lock_release "$lock"
     printf 'port %s already answers, and not as the household browser; set config/browser-port\n' "$port"
     return 1
+  fi
+  if [ -f "$dir/chrome" ] && [ "$(sed -n 1p "$dir/chrome")" != "$chrome" ]; then
+    if ! rm -rf "$prof"; then
+      lock_release "$lock"; printf 'cannot reset the profile at %s for another browser\n' "$prof"; return 1
+    fi
   fi
   if ! { rm -rf "$prof/Default" && mkdir -p "$prof"; }; then
     lock_release "$lock"; printf 'cannot empty the default context at %s/Default\n' "$prof"; return 1

@@ -49,7 +49,9 @@ REEVE_HOME="$SCRATCH/home"
 refuse_if_inside "$inherited"
 refuse_if_inside "$home_p/.reeve"
 export REEVE_HOME
-mkdir -p "$REEVE_HOME/state"
+mkdir -p "$REEVE_HOME/state" "$REEVE_HOME/config"
+# One-time setup settled, so no setup line on the stderr this merges in.
+printf 'none\n' > "$REEVE_HOME/config/browser-choice"
 export REEVE_ROOT="$ROOT"
 
 B="$ROOT/bin/reeve-brief"
