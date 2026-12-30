@@ -18,7 +18,10 @@
 #                          Safari and Firefox are refused: the hands need a
 #                          Chromium browser. A running shared browser with no
 #                          errand on it is restarted on the pick; one in use
-#                          switches at its next start
+#                          switches at its next start. With none chosen, an
+#                          idle shared browser is stopped; one in use is left
+#                          running, stops once no errand uses it, and is not
+#                          restarted
 #
 # Which browser: config/browser-chrome when chosen, none when the liege chose
 # none, else the first of Microsoft Edge Dev, Microsoft Edge, Google Chrome
@@ -59,7 +62,9 @@ pick_write() {
 # Running on another browser with no errand using it: restarted on the pick
 # now, or stopped for none, saying which browser came back. Used by an errand:
 # left to serve it, and the pick takes effect at its next start, a dispatch's
-# or the tend's after a crash. Not running: nothing to do.
+# or the tend's after a crash. With none: an idle one is stopped, one in use is
+# left running, stops once no errand uses it, and is not restarted. Not running:
+# nothing to do.
 choose_shared() {
   local exe=$1 lock users url was
   browser_shared_pid >/dev/null || return 0
