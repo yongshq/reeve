@@ -3732,7 +3732,7 @@ browser_not_chromium() {
 browser_resolve() {
   local want=$1 n r=${REEVE_BROWSER_ROOT:-} d c
   case $want in
-    */*.app|*/*.app/)
+    */*.app|*/*.app/|*.app/)
          n=${want%/}; n=${n%.app}; c="${want%/}/Contents/MacOS/${n##*/}"
          if [ -f "$c" ] && [ -x "$c" ]; then printf '%s\n' "$c"; return 0; fi
          printf '%s has no executable at Contents/MacOS/%s\n' "$want" "${n##*/}"; return 1 ;;

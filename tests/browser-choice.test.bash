@@ -136,6 +136,9 @@ eq  "2 a .app path: exit 0" "$RC" 0
 eq  "2 a .app path: its executable recorded" "$(picked)" "$edge"
 choose "$USRA/Google Chrome.app/"
 eq  "2 a .app path with a trailing slash" "$(picked)" "$chrome"
+choose "$SYSA/Microsoft Edge.app"
+(cd "$USRA" && choose "Google Chrome.app/")
+eq  "2 a relative .app path with a trailing slash" "$(picked)" "$chrome"
 mkdir -p "$SCRATCH/Empty.app"
 choose "$SCRATCH/Empty.app"
 eq  "2 a .app with no executable: refused" "$RC" 1
@@ -329,6 +332,13 @@ PY
   has "6 in use: said, naming the errand" "$OUT" "shared    still running $fake_a for user1: the switch takes effect at its next start"
   eq  "6 in use: not restarted" "$(bpid)" "$pa"
   eq  "6 in use: the pick recorded all the same" "$(cat "$SB/config/browser-chrome")" "$fake_b"
+
+  # None picked while an errand uses it: left running, and said not to restart.
+  OUT=$(REEVE_HOME="$SB" REEVE_BROWSER_ROOT="$SCRATCH/empty" HOME="$SCRATCH/empty" "$ROOT/bin/reeve-browser" choose default 2>&1); RC=$?
+  eq  "6 none in use: exit 0" "$RC" 0
+  has "6 none in use: left running, not restarted" "$OUT" "shared    left running for user1; stops once no errand uses it and is not restarted"
+  nas "6 none in use: no next start promised" "$OUT" "next start"
+  eq  "6 none in use: not restarted" "$(bpid)" "$pa"
 
   # No errand on it: restarted on the pick, on a fresh profile.
   rm -f "$SB/state/user1.meta"

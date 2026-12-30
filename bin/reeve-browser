@@ -68,12 +68,18 @@ choose_shared() {
     printf 'shared    already running it\n'; return 0
   fi
   lock=$(lock_acquire browser 30 30) \
-    || { printf 'shared    running, and the browser lock is held: the switch takes effect at its next start\n'; return 0; }
+    || { if [ -n "$exe" ]; then printf 'shared    running, and the browser lock is held: the switch takes effect at its next start\n'
+         else printf 'shared    left running, and the browser lock is held: it stops once no errand uses it and is not restarted\n'; fi
+         return 0; }
   users=$(browser_shared_users | tr '\n' ' ')
   if [ -n "$users" ]; then
     lock_release "$lock"
-    printf 'shared    still running %s for %s: the switch takes effect at its next start\n' \
-      "${was:-the previous browser}" "${users% }"
+    if [ -n "$exe" ]; then
+      printf 'shared    still running %s for %s: the switch takes effect at its next start\n' \
+        "${was:-the previous browser}" "${users% }"
+    else
+      printf 'shared    left running for %s; stops once no errand uses it and is not restarted\n' "${users% }"
+    fi
     return 0
   fi
   browser_shared_stop_locked
