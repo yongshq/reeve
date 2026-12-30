@@ -57,8 +57,9 @@ pick_write() {
 
 # choose_shared <exe>   the shared browser after a pick (<exe> empty for none).
 # Running on another browser with no errand using it: restarted on the pick
-# now, or stopped for none. Used by an errand: left to serve it, and the pick
-# takes effect at its next start. Not running: nothing to do.
+# now, or stopped for none, saying which browser came back. Used by an errand:
+# left to serve it, and the pick takes effect at its next start, a dispatch's
+# or the tend's after a crash. Not running: nothing to do.
 choose_shared() {
   local exe=$1 lock users url was
   browser_shared_pid >/dev/null || return 0
@@ -80,7 +81,15 @@ choose_shared() {
   if [ -z "$exe" ]; then
     printf 'shared    stopped: no household browser now\n'
   elif url=$(browser_shared_ensure "$exe"); then
-    printf 'shared    restarted on the pick at %s\n' "$url"
+    # A dispatch may start the old pick between the stop and this ensure,
+    # which then finds that one alive: say which browser actually runs.
+    was=$(sed -n 1p "$(browser_dir)/chrome" 2>/dev/null)
+    if [ "$was" = "$exe" ]; then
+      printf 'shared    restarted on the pick at %s\n' "$url"
+    else
+      printf 'shared    running %s at %s, started by another caller before the switch: the pick takes effect at its next start\n' \
+        "${was:-the previous browser}" "$url"
+    fi
   else
     printf 'shared    stopped, and would not start on the pick: %s\n' "$url"
     return 1

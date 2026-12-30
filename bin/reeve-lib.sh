@@ -3605,8 +3605,7 @@ browser_wanted() {
 # browser_candidates   the default browsers, in the order browser_check tries
 # them, one executable path a line: Microsoft Edge Dev, Microsoft Edge, Google
 # Chrome. On macOS each in /Applications, then ~/Applications; on Linux at the
-# vendors' own /opt paths. herald falls back in the same order, so the page a
-# person views and the one a hand checks come from the same browser.
+# vendors' own /opt paths. Other tools may read config/browser-chrome.
 # REEVE_BROWSER_ROOT prefixes the system locations, for tests only.
 BROWSER_DEFAULTS='Microsoft Edge Dev|Microsoft Edge|Google Chrome'
 browser_candidates() {
@@ -3656,9 +3655,10 @@ EOF
 # (browser_none_chosen), else the first of browser_candidates present. Any
 # Chromium build works, a person's own browser included: the household's
 # instance is headless, on a profile of its own, and never attaches to a running
-# one. Chrome for Testing stays a valid option, not the recommendation.
+# one. Chrome for Testing stays a valid option, not the recommendation. The
+# pick itself is browser_pick's; this adds the node the server needs.
 browser_check() {
-  local v major minor chrome f
+  local v major minor
   command -v node >/dev/null 2>&1 || { printf 'node is not on PATH\n'; return 1; }
   command -v npx  >/dev/null 2>&1 || { printf 'npx is not on PATH\n'; return 1; }
   v=$(node --version 2>/dev/null); v=${v#v}
@@ -3674,6 +3674,15 @@ browser_check() {
       "$v" "$BROWSER_PACKAGE"
     return 1
   fi
+  browser_pick
+}
+
+# browser_pick   the browser the liege's pick names (browser_check, without the
+# node check): config/browser-chrome, else none by choice, else the first
+# default present. Prints it and returns 0, or why not and returns 1. The tend
+# restarts on it too, so a crash restart and a dispatch start the same browser.
+browser_pick() {
+  local chrome f
   f=$(config_file browser-chrome)
   if [ -f "$f" ]; then
     chrome=$(sed -n '1{s/^[[:space:]]*//;s/[[:space:]]*$//;p;}' "$f")
@@ -3716,12 +3725,17 @@ browser_not_chromium() {
 }
 
 # browser_resolve <name|path>   the executable a pick names, or why not (rc 1).
-# A path (holding a /) is taken as is. A name is an app: a few short names
+# A path (holding a /) is taken as is, save a .app bundle's, which names its
+# Contents/MacOS/<bundle name>. A name is an app: a few short names
 # first (edge, edge dev, chrome, brave, chromium), then on macOS <name>.app in
 # /Applications or ~/Applications, on Linux the vendor path or PATH.
 browser_resolve() {
   local want=$1 n r=${REEVE_BROWSER_ROOT:-} d c
   case $want in
+    */*.app|*/*.app/)
+         n=${want%/}; n=${n%.app}; c="${want%/}/Contents/MacOS/${n##*/}"
+         if [ -f "$c" ] && [ -x "$c" ]; then printf '%s\n' "$c"; return 0; fi
+         printf '%s has no executable at Contents/MacOS/%s\n' "$want" "${n##*/}"; return 1 ;;
     */*) if [ -f "$want" ] && [ -x "$want" ]; then printf '%s\n' "$want"; return 0; fi
          printf '%s is not an executable file\n' "$want"; return 1 ;;
   esac
@@ -4089,8 +4103,11 @@ USERS
 # Cheap while the browser lives, the one case it asks the backends nothing, and
 # while it is down with no errand recorded as using it, the normal idle state:
 # one awk over the records (browser_shared_users). It
-# restarts the Chrome the last start ran (state/browser/chrome), so it needs no
-# node on the caretaker's PATH. A restart that fails is not retried for
+# restarts on the liege's current pick (browser_pick), as a dispatch would start
+# it, so a pick made while an errand used the browser applies at the next start
+# whoever makes it; a pick of another browser than the last resets the profile
+# (browser_shared_ensure). It asks no node, so none is needed on the caretaker's
+# PATH. A restart that fails is not retried for
 # BROWSER_RETRY seconds (state/browser/tend-failed), so a Chrome that will not
 # come up costs one bounded wait and one line, not one of each every poll.
 # Never after a stop by hand (state/browser/stopped, written by reeve-browser
@@ -4109,9 +4126,8 @@ browser_shared_tend() {
      && [ $(( $(date +%s) - $(file_mtime "$dir/tend-failed") )) -lt "$BROWSER_RETRY" ]; then
     return 0
   fi
-  chrome=$(sed -n 1p "$dir/chrome")
-  if [ ! -x "$chrome" ]; then
-    url="$chrome is not executable"
+  if ! chrome=$(browser_pick); then
+    url="no household browser: $chrome"
   elif url=$(browser_shared_ensure "$chrome"); then
     rm -f "$dir/tend-failed"
     warn "restarted the shared browser at $url for: ${users% }"

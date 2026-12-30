@@ -9,7 +9,8 @@
 #      live one, restarts a dead one, and refuses a port something else holds
 #   4. it is stopped only once no errand uses it, a dispatch in flight included,
 #      and a session that is dead or missing is no user
-#   5. the watch's tend restarts it when it died under a user, and only then
+#   5. the watch's tend restarts it when it died under a user, and only then,
+#      on the current pick
 #   6. every start begins with an empty default context, and keeps the rest
 #      of the profile, whose loss would cost a Dock restart
 #   7. a crashed last user lets it go at its cleanup, even one that refuses
@@ -247,14 +248,33 @@ out=$(lib browser_shared_tend 2>&1)
 eq  "5 with no user left it stays down"          "$(pid_of)" "$pid2"
 nas "5 and nothing is started"                   "$("$B" status)" "state     running"
 rm -f "$STATES/1"
-cp "$REEVE_HOME/state/browser/chrome" "$SCRATCH/chrome.kept"
-printf '%s\n' "$dud" > "$REEVE_HOME/state/browser/chrome"
+printf '%s\n' "$dud" > "$REEVE_HOME/config/browser-chrome"
 out=$(lib browser_shared_tend 2>&1)
 has "5 a restart that fails says so"             "$out" "would not restart, next try in"
 out=$(lib browser_shared_tend 2>&1)
 eq  "5 and is not retried every poll"            "$out" ""
-cp "$SCRATCH/chrome.kept" "$REEVE_HOME/state/browser/chrome"
+printf '%s\n' "$fake" > "$REEVE_HOME/config/browser-chrome"
 rm -f "$REEVE_HOME/state/browser/tend-failed"
+
+# A pick made while the browser was in use: a crash restart starts the pick,
+# as a dispatch would, not the browser that last ran.
+fake2="$SCRATCH/fake chrome 2/chrome"
+mkdir -p "$(dirname "$fake2")"; cp "$fake" "$fake2"
+lib browser_shared_ensure "$fake" >/dev/null
+printf '%s\n' "$fake2" > "$REEVE_HOME/config/browser-chrome"
+pid1=$(pid_of); kill -9 "$pid1"; sleep 0.5
+out=$(lib browser_shared_tend 2>&1)
+has "5 after a pick, the tend restarts it"       "$out" "restarted the shared browser"
+eq  "5 on the current pick"                      "$(cat "$REEVE_HOME/state/browser/chrome")" "$fake2"
+pid2=$(pid_of)
+[ -n "$pid2" ] && [ "$pid2" != "$pid1" ] && ok "5 as a new process" || bad "5 as a new process" "$pid1 $pid2"
+printf 'none\n' > "$REEVE_HOME/config/browser-choice"; rm -f "$REEVE_HOME/config/browser-chrome"
+kill -9 "$pid2"; sleep 0.5
+out=$(lib browser_shared_tend 2>&1)
+has "5 none picked: not restarted, and says why" "$out" "would not restart, next try in 300s: no household browser: by choice"
+eq  "5 and nothing runs"                         "$(pid_of)" "$pid2"
+rm -f "$REEVE_HOME/config/browser-choice" "$REEVE_HOME/state/browser/tend-failed"
+printf '%s\n' "$fake" > "$REEVE_HOME/config/browser-chrome"
 
 # The watch tends it on its poll; a --no-reap watch, which changes nothing,
 # does not.

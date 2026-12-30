@@ -4,7 +4,8 @@
 #      Microsoft Edge, Google Chrome, each in /Applications then
 #      ~/Applications on macOS, the vendors' /opt paths on Linux; a pick in
 #      config/browser-chrome wins; the refusal lists what it tried
-#   2. reeve-browser choose: a name, a short name, a path, default; Safari and
+#   2. reeve-browser choose: a name, a short name, a path, a .app path,
+#      default; Safari and
 #      Firefox refused; nothing written outside config/browser-chrome (no
 #      viewing tool's settings); default with nothing detected records none
 #      (config/browser-choice), never a non-path in browser-chrome, and a later
@@ -130,6 +131,16 @@ choose chrome
 eq  "2 a short name: Google Chrome, from ~/Applications" "$(picked)" "$chrome"
 choose "Google Chrome.app"
 eq  "2 a .app name" "$(picked)" "$chrome"
+choose "$SYSA/Microsoft Edge.app"
+eq  "2 a .app path: exit 0" "$RC" 0
+eq  "2 a .app path: its executable recorded" "$(picked)" "$edge"
+choose "$USRA/Google Chrome.app/"
+eq  "2 a .app path with a trailing slash" "$(picked)" "$chrome"
+mkdir -p "$SCRATCH/Empty.app"
+choose "$SCRATCH/Empty.app"
+eq  "2 a .app with no executable: refused" "$RC" 1
+has "2 and says where it looked" "$OUT" "has no executable at Contents/MacOS/Empty"
+eq  "2 and the pick before it kept" "$(picked)" "$chrome"
 custom="$SCRATCH/builds/chromium dev"; exe "$custom"
 choose "$custom"
 eq  "2 a path: taken as is" "$(picked)" "$custom"

@@ -100,7 +100,8 @@ browser comes back as the household's own, not the machine's:
   each time the browser starts, so nothing a page stores outlives that Chrome, even outside an
   `isolatedContext`. The rest of the profile is kept on purpose: a Chrome starting on an empty
   profile restarts the Dock, one starting on a used profile does not, so only the first start on a
-  machine costs one.
+  machine costs one. A start on another browser than the last resets the whole profile, at the cost
+  of one more Dock restart.
 - **Lifecycle:** `bin/reeve-dispatch` starts the shared browser when a hand that wants it goes out,
   or restarts it if it died, and a dispatch that fails before its hand is recorded stops it again
   when nobody else uses it. A `config/browser-mode` that is neither `shared` nor `isolated`
